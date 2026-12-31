@@ -1,0 +1,18 @@
+# Made-up values that the secret scan reports. Each line is one finding (commit:file:rule:line), read by a person:
+# they are the test inputs of this project's own secret detector (src/lib/read-gate.ts) and placeholder tokens of tests.
+# A new finding is not covered: look at it, and add its line here only when the value is made up.
+77665f073736e2a072c2e5ad02478e8a7738eb77:src/lib/read-gate.ts:curl-auth-user:1067
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/helpers.ts:generic-api-key:16
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/mcp/mcp-execute.test.ts:generic-api-key:26
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate-round4.test.ts:generic-api-key:120
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate-round4.test.ts:generic-api-key:121
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate-round4.test.ts:generic-api-key:136
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate-round4.test.ts:generic-api-key:137
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate.test.ts:curl-auth-header:153
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate.test.ts:curl-auth-header:492
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate.test.ts:generic-api-key:88
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate.test.ts:private-key:83
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/read-gate.test.ts:private-key:85
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/runs-limits.test.ts:generic-api-key:190
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/runs-limits.test.ts:generic-api-key:233
+77665f073736e2a072c2e5ad02478e8a7738eb77:test/runs-limits.test.ts:generic-api-key:245
