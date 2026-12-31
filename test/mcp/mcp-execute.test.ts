@@ -44,8 +44,8 @@ describe('the runner seam without a server', () => {
   });
 
   it('reads the limits from the settings, with the defaults for the rest', () => {
-    expect(sandboxLimitsOf({})).toEqual({ timeMs: DEFAULT_SANDBOX_TIME_MS, memoryBytes: DEFAULT_SANDBOX_MEMORY_BYTES, outputBytes: DEFAULT_SANDBOX_OUTPUT_BYTES, maxCalls: DEFAULT_SANDBOX_MAX_CALLS });
-    expect(sandboxLimitsOf({ sandbox_time_ms: 300, sandbox_memory_mb: 8, sandbox_output_kb: 2, sandbox_max_calls: 3 })).toEqual({ timeMs: 300, memoryBytes: 8 * 1024 * 1024, outputBytes: 2048, maxCalls: 3 });
+    expect(sandboxLimitsOf({})).toEqual({ timeMs: DEFAULT_SANDBOX_TIME_MS, memoryBytes: DEFAULT_SANDBOX_MEMORY_BYTES, outputBytes: DEFAULT_SANDBOX_OUTPUT_BYTES, maxCalls: DEFAULT_SANDBOX_MAX_CALLS, maxWrites: 20 });
+    expect(sandboxLimitsOf({ sandbox_time_ms: 300, sandbox_memory_mb: 8, sandbox_output_kb: 2, sandbox_max_calls: 3, sandbox_max_writes: 2 })).toEqual({ timeMs: 300, memoryBytes: 8 * 1024 * 1024, outputBytes: 2048, maxCalls: 3, maxWrites: 2 });
   });
 
   it('a sandbox that ends without a result answers a fixed text; the details (a host path) go to the log only', () => {

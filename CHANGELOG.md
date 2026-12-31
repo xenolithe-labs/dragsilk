@@ -10,6 +10,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- MCP `execute`: a program may make at most `sandbox_max_writes` writes (new setting, default 20); the next stops it with an error that names the setting, and the writes already made stay applied and are counted. `newWork` with `from` (it takes an entry out of the owner's queue) is not available inside a program.
 - MCP: every list read and `feed` take `offset` and answer `nextOffset`, so rows past a page can be reached (150 decisions, the newest owner changes). The order of each list is stable and documented.
 - MCP: `listWork`, `listItems` and `listReleases` are scoped to a project as `dragsilk list` is (one shared function for the hint and the scope); a bare `release` is qualified with the project, so `backlog` no longer matches every project's backlog. The argument `project` overrides the default (`all`: every project).
 - The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.

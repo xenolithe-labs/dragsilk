@@ -805,6 +805,37 @@ describe('the MCP server against a real tracker server: parity with the command 
     });
   });
 
+  describe('M1: a program may not write in bulk', () => {
+    it('a program that makes more writes than sandbox_max_writes (default 20) is stopped with an error naming the setting; the writes it made stay applied and are counted, even when it catches the refusal', async () => {
+      const code = "let n = 0; for (let i = 0; i < 25; i++) { try { await tracker.addNote({ id: 'slice8', section: 'log', text: 'bulk ' + i }); n++; } catch (e) { return 'caught: ' + e.message; } } return n;";
+      const r = (await exec.callTool({ name: 'execute', arguments: { code } })) as Text;
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/error: the program made more writes than the write limit \(20, the setting sandbox_max_writes\)\. The program was stopped: 20 write\(s\) were applied before it and stay applied/);
+      const notes = await g.cypher(`MATCH (n:Note) WHERE n.text STARTS WITH 'bulk ' RETURN n.text AS text`);
+      expect(notes).toHaveLength(20);
+      // a setting changes it, and 0 allows no write at all
+      const small = await connect(session('writes3', { runner: programRunner({ mcp_execute_enabled: true, sandbox_max_writes: 1 }) }));
+      try {
+        const two = (await small.callTool({ name: 'execute', arguments: { code: "await tracker.addNote({ id: 'slice8', section: 'log', text: 'one' }); await tracker.addNote({ id: 'slice8', section: 'log', text: 'two' }); return 1;" } })) as Text;
+        expect(text(two)).toMatch(/\(1, the setting sandbox_max_writes\)\. The program was stopped: 1 write\(s\) were applied/);
+        // reads are not writes
+        const reads = (await small.callTool({ name: 'execute', arguments: { code: 'for (let i = 0; i < 30; i++) await tracker.listWork({}); return 1;' } })) as Text;
+        expect(reads.isError).toBeFalsy();
+      } finally {
+        await small.close();
+      }
+    });
+
+    it('newWork with from (it takes an entry out of the owner\'s queue) is refused inside execute, and allowed over write, as on the command line', async () => {
+      const p = text(await exec.callTool({ name: 'execute', arguments: { code: "try { await tracker.newWork({ id: 'from-queue', title: 'x', from: 'I-002' }); return 'applied'; } catch (e) { return [e.code, e.message]; }" } }));
+      expect(p).toContain('"REFUSED","newWork with from is not offered to programs');
+      expect((await read(mcp, 'listQueue')).json.rows.map((r: { id: string }) => r.id)).toContain('I-002');
+      const w = await write(mcp, 'newWork', { id: 'from-queue', title: 'From the queue', summary: 'A work item made from a queued item.', from: 'I-002' });
+      expect(w.isError, text(w)).toBeFalsy();
+      expect((await read(mcp, 'listQueue')).json.rows.map((r: { id: string }) => r.id)).not.toContain('I-002');
+    });
+  });
+
   describe('start-up with DRAGSILK_URL', () => {
     it('checks the address once and stops, as without it, when nothing answers there (the docs say so); a name that breaks the rule stops it first', async () => {
       const dead = `http://127.0.0.1:${TEST_PORTS.down}`;

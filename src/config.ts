@@ -126,6 +126,7 @@ const LegacyConfigSchema = z.object({
   sandbox_output_kb: z.number().int().min(1).max(16384).optional(),
   /** The sandbox: the tracker calls one program may make (default 100). */
   sandbox_max_calls: z.number().int().min(0).max(100000).optional(),
+  sandbox_max_writes: z.number().int().min(0).max(100000).optional(),
   home_networks: z.array(z.string().refine((v) => parseCidr(v) !== null, { message: 'must be a private IPv4 network such as 192.168.68.0/24' })).optional(),
 });
 

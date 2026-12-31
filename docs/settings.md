@@ -80,6 +80,7 @@ A file that is not valid stops the start with one message that names the file, t
 | `sandbox_memory_mb` | `32` | The memory one `execute` program may use. |
 | `sandbox_output_kb` | `64` | What one `execute` program may print and return. |
 | `sandbox_max_calls` | `100` | The tracker calls one `execute` program may make. |
+| `sandbox_max_writes` | `20` | The writes one `execute` program may make. The next one stops the program with an error that names this setting; the writes already made stay applied and are counted in the answer. |
 | `vault_roots` | `{}` | Names for folders outside repositories, `{ "notes": "/home/you/notes" }`, so records never hold an absolute path. |
 | `doctor_strict` | `[]` | The two process lists (`work-merged-stage-behind`, `item-all-work-done`) that count toward the exit code of `doctor`. Without it they are for information. See [health lists](doctor.md#make-a-process-rule-count). |
 | `doctor_off` | `[]` | `doctor` list keys that are neither shown nor counted. A key that is not a list stops the server at its start, with the known keys. See [health lists](doctor.md#turn-a-list-off). |
