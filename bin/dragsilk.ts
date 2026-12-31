@@ -29,7 +29,7 @@ import type { BugsFoundBy, Report } from '../src/runs/report.ts';
 import type { RunPage, RunsList } from '../src/runs/read.ts';
 import { extractRaw } from '../src/runs/raw.ts';
 import { evidenceSourceProblem, MAX_EVIDENCE_BYTES } from '../src/lib/evidence-source.ts';
-import { looksLikeOwner, OWNER_BY_COMMENT, OWNER_NAME_MESSAGE } from '../src/lib/names.ts';
+import { agentNameProblem, OWNER_BY_COMMENT } from '../src/lib/names.ts';
 import { answeredWords } from '../src/lib/turns.ts';
 import { parseRecChanges, recChangeWords } from '../src/lib/decision-rec.ts';
 import { activityWords, dayWords, idleWords, mergedWords, type WorkFacts } from '../src/lib/work-facts.ts';
@@ -248,7 +248,8 @@ async function cmdClaim(argv: string[]): Promise<void> {
   const slug = need(positionals[0], 'work slug');
   const agent = need(values.agent, '--agent');
   const lease = values.lease === undefined ? undefined : wholeMinutes(values.lease, '--lease', 0);
-  if (looksLikeOwner(agent)) throw new TrackError(`--agent: ${OWNER_NAME_MESSAGE}`);
+  const nameProblem = agentNameProblem(agent);
+  if (nameProblem !== null) throw new TrackError(`--agent: ${nameProblem}`);
   const r = await T.write({
     command: `claim ${slug} --agent ${agent}`,
     mutation: 'claimWork',

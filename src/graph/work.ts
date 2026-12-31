@@ -1,6 +1,6 @@
 // Work in flight: a slice, its stage (the property and the AT_STAGE edge, written together), checks, reviews, notes,
 // bugs it found, hand back. These are the commands of `dragsilk` for agents; their wording is that of bin/dragsilk.ts.
-import { looksLikeOwner, OWNER_NAME_MESSAGE } from '../lib/names.ts';
+import { agentNameFormatProblem, looksLikeOwner, OWNER_NAME_MESSAGE } from '../lib/names.ts';
 import { mutate, oneOf, optText, reqText, type App, type Caller, type Ctx, type Done, type Outcome, type Skipped } from './core.ts';
 import { Refusal, bad, notFound, refuse } from './errors.ts';
 import { ensureBug } from './bugs.ts';
@@ -125,7 +125,9 @@ export function newWork(app: App, a: { id: string; title: string; release?: stri
 export function claimWork(app: App, a: { id: string; agent: string; model?: string | null; branch?: string | null; worktree?: string | null; lease?: number | null; caller: Caller }): Promise<Done> {
   return mutate(app, a.caller, async (tx, ctx) => {
     const w = await work(tx, a.id);
-    const agent = reqText(a.agent, 'agent', 120);
+    const formatProblem = agentNameFormatProblem(a.agent);
+    if (formatProblem !== null) return bad(`agent: ${formatProblem}`);
+    const agent = a.agent;
     if (looksLikeOwner(agent)) return refuse(OWNER_NAME_MESSAGE);
     const model = optText(a.model, 'model', 200)?.trim();
     const branch = optText(a.branch, 'branch', 300)?.trim();

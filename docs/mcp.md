@@ -18,7 +18,7 @@ dragsilk mcp: serving on stdio as my-agent (run mcp-82475a05); tracker at http:/
 
 | Flag | Meaning |
 | --- | --- |
-| `--agent <name>` | The name every write is recorded with, unless a call gives its own (see [the agent name of one call](#the-agent-name-of-one-call)). Else `DRAGSILK_BY`, else `agent`. Use the agent's own name: a name that starts with `owner` is refused (`"owner" is the owner's name. Use your own agent name.`). |
+| `--agent <name>` | The name every write is recorded with, unless a call gives its own (see [the agent name of one call](#the-agent-name-of-one-call)). Else `DRAGSILK_BY`, else `agent`. Use the agent's own name: the name is 1 to 120 printable ASCII characters, and a name that starts with `owner` is refused (`an agent name must not start with "owner": ...`). |
 | `--session <id>` | Ties the writes to one agent session (1 to 128 letters, digits and `. _ : -`). Else `DRAGSILK_SESSION`. See [sessions and leases](protocol.md#sessions-and-leases). |
 
 It finds the server the way `dragsilk` does: `DRAGSILK_URL`, else the server of your own data home on port 4600 to 4610. It uses `DRAGSILK_HOME` to know which data home that is, so set it in the client's entry if you do not use the default.
@@ -31,7 +31,7 @@ Several agents of one host session (subagents) can share one `dragsilk mcp` proc
 { "name": "write", "arguments": { "op": "addNote", "args": { "id": "login-page", "section": "log", "text": "form done" }, "agent": "builder-2" } }
 ```
 
-- The name follows the rules of `--agent`: 1 to 120 characters, none of them a control character, and a name that starts with `owner` (any case, after spaces) is refused before anything is sent: `agent: an agent name must not start with "owner": ...`. Without `agent` the write is recorded as the entry's name.
+- The name follows one rule, the server's, which `--agent`, `DRAGSILK_BY`, a claim, a line of the outbox and every other caller are held to as well: **1 to 120 characters of printable ASCII only (U+0020 to U+007E), no space at the start or the end**, and a name that starts with `owner` (any case) is the owner's and refused. Any other character is refused with a message that names the rule, before anything is sent (`agent: the agent name may use printable ASCII characters only (U+0020 to U+007E); character 1 is U+041E`): a letter that looks Latin but is Cyrillic, a zero-width space, a direction mark, a control character and a line break cannot hide in a name or pass as the owner's. Without `agent` the write is recorded as the entry's name.
 - It is a name you give, not a proof: nothing checks that an agent is the one it says it is, on the command line (`--agent`) or here. Do not give two agents one name.
 - `claimWork` is made as the agent that claims, as `dragsilk claim --agent` is: the call is recorded as `args.agent`, and an `agent` that names someone else is refused. Its lease belongs to that agent.
 - A program in `execute` runs as the `agent` of its call, all of it. It cannot change the name inside the program (`tracker.as` is not offered to it).

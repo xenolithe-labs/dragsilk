@@ -400,6 +400,42 @@ describe('the MCP server against a real tracker server: parity with the command 
       for (const bad of ['', '   ', 'a'.repeat(121), 'two\nlines', 'owner', 'Owner-bot', '  owner, by comment', 42]) expect(agentNameProblem(bad), String(bad)).toMatch(/agent name/);
     });
 
+    const LOOK_ALIKES = ['\u041Ewner', '\u200bowner', '\u202eowner', '\u0085owner', 'agent\u2028owner', 'agent\nowner', '\towner', ' owner', 'agent '];
+
+    it('a look-alike name is refused by the write tool and by execute before anything is sent, and the rule is named', async () => {
+      const sentBefore = sent;
+      for (const name of LOOK_ALIKES) {
+        const w = (await host.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'x' }, agent: name } })) as Text;
+        expect(w.isError, JSON.stringify(name)).toBe(true);
+        expect(text(w), JSON.stringify(name)).toMatch(/^agent: the agent name (may use printable ASCII characters only|must not start or end with a space)/);
+        const e = (await host.callTool({ name: 'execute', arguments: { code: 'return 1', agent: name } })) as Text;
+        expect(e.isError, JSON.stringify(name)).toBe(true);
+        expect(text(e)).toMatch(/^agent: the agent name /);
+      }
+      expect(sent).toBe(sentBefore);
+      // a claim made as a look-alike agent is refused the same way
+      const c = (await host.callTool({ name: 'write', arguments: { op: 'claimWork', args: { id: 'names-work', agent: '\u041Ewner' } } })) as Text;
+      expect(text(c)).toMatch(/^agent: the agent name may use printable ASCII characters only/);
+    });
+
+    it('a look-alike name that is sent to the server anyway (a line of the outbox written by hand) is refused there, set aside and reported, and the line behind it goes through', async () => {
+      const own = await startTestServer();
+      try {
+        const env = parseEnv({ DRAGSILK_HOME: own.home, DRAGSILK_URL: own.url, DRAGSILK_CONFIG: own.config, DRAGSILK_DATA: own.data });
+        const box = new Outbox(join(own.home, 'outbox'));
+        const line = (clientKey: string, by: string) => ({ v: 1 as const, at: new Date().toISOString(), command: `hand ${clientKey}`, mutation: 'addNote', variables: { id: 'names-work', section: 'log', text: clientKey }, by, clientKey, home: homeIdOf(own.home) });
+        await box.append([line('hand/1', '\u041Ewner'), line('hand/2', 'agent\u200b'), line('hand/3', 'plain-agent')]);
+        const cli = new Cli(env, loadConfig(env.configPath));
+        expect(await cli.waitingBehind(own.url)).toBeNull();
+        expect(box.count()).toBe(0);
+        expect(readRefused(own.home).filter((l) => (l as { clientKey: string }).clientKey.startsWith('hand/')).map((l) => (l as { clientKey: string; code: string }).code)).toEqual(['BAD_INPUT', 'BAD_INPUT']);
+        const h = await tracker({ by: 'reader', url: own.url, run: 'hand-reader' }).history({ id: 'names-work', limit: 5 });
+        expect(h.map((x) => x.by)).not.toContain('\u041Ewner');
+      } finally {
+        await own.close();
+      }
+    });
+
     it('a subagent gets a session under the host\'s, one per name; the entry\'s own name keeps the host\'s session', () => {
       expect(sessionFor('host-s1', 'host-agent', 'host-agent')).toBe('host-s1');
       expect(sessionFor('host-s1', 'host-agent', 'sub-1')).toBe('host-s1.sub-1');

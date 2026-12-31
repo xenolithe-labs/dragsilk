@@ -120,7 +120,7 @@ An environment variable wins over the settings file.
 | `DRAGSILK_URL` | `dragsilk`, `dragsilk mcp` | The server's address, `http://127.0.0.1:<port>`. Without it `dragsilk` looks on 4600 to 4610 for the server of its own data home. Needed when `DRAGSILK_PORT` is outside that range. |
 | `DRAGSILK_NETWORK` | server | `0` or `1`: overrides `network_access`. |
 | `DRAGSILK_PROJECT` | `dragsilk` | The project to use when nothing else names one. |
-| `DRAGSILK_BY` | `dragsilk`, `dragsilk mcp` | The name writes are recorded under when no work item names one. A name that starts with `owner` is refused. |
+| `DRAGSILK_BY` | `dragsilk`, `dragsilk mcp` | The name writes are recorded under when no work item names one. The name is 1 to 120 printable ASCII characters, and a name that starts with `owner` is refused. |
 | `DRAGSILK_SESSION` | `dragsilk`, `dragsilk mcp` | The agent session writes belong to; claims then take a lease. 1 to 128 letters, digits and `. _ : -`. |
 | `DRAGSILK_WAIT_MS` | `dragsilk` | How long `dragsilk` waits for the server before it saves a write to the outbox. 1000 to 600000, default 5000. Raise it on a busy computer. |
 | `DRAGSILK_DATA` | server | The folder for the evidence files and run archive, instead of `<data home>/data`. |

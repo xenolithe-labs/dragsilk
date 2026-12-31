@@ -103,7 +103,7 @@ describe('the runtime', () => {
     expect(await t.link({ id: 'x' })).toBe('#/work/x');
     expect(s.sent[0]!.body.query).toBe(AGENT_READS.link.document);
     await expect(t.query('# a comment\n mutation { archive(id: "x") { ok } }')).rejects.toBeInstanceOf(TrackerRefused);
-    expect(() => tracker({ by: 'owner' })).toThrow(/owner's name/);
+    expect(() => tracker({ by: 'owner' })).toThrow(/must not start with "owner"/);
     expect(() => tracker({ by: ' ' })).toThrow(/say who is calling/);
     expect(s.sent).toHaveLength(1);
   });

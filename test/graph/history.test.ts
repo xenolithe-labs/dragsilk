@@ -34,7 +34,7 @@ describe('clientKey', () => {
 
   it('refuses a missing or untidy caller', async () => {
     await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by" must say who is calling', '  ');
-    await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by" is not a plain name', 'a\nb');
+    await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by": the agent name may use printable ASCII characters only (U+0020 to U+007E); character 2 is U+000A', 'a\nb');
   });
 });
 

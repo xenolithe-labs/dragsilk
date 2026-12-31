@@ -9,7 +9,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../client/agent-ops.ts';
 import { collect, loadSchema, ROOT } from '../client/generate.ts';
-import { agentNameProblem } from '../client/runtime.ts';
+import { agentNameProblem } from '../lib/names.ts';
 import { TrackerFault, TrackerRefused, TrackerUnreachable, type Tracker } from '../client/tracker.gen.ts';
 import type { UnsentCall } from '../client/runtime.ts';
 import type { ProgramRunner } from './execute.ts';
@@ -171,9 +171,9 @@ export function createMcpServer(o: McpOptions): McpServer {
    * `args.agent` unless `agent` says it too; two different names are refused.
    */
   const callerOf = (op: string, a: Record<string, unknown> | undefined, who: string | undefined): string | Answer => {
-    let name = who?.trim();
+    let name = who;
     if (op === 'claimWork' && typeof a?.['agent'] === 'string') {
-      const claimed = a['agent'].trim();
+      const claimed = a['agent'];
       if (name !== undefined && name !== claimed) return fail(`agent "${name.slice(0, 40)}" is not the agent being claimed ("${claimed.slice(0, 40)}"): a claim is made as that agent. Nothing was sent.`);
       name = claimed;
     }

@@ -4,10 +4,14 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ## Unreleased
 
+### Changed
+
+- An agent name is 1 to 120 printable ASCII characters (U+0020 to U+007E) with no space at the start or the end, and a name that starts with `owner` is refused. The server applies it to every caller (`caller.by` of every write, a claim, a line of the outbox), so the command line is held to it too; a look-alike of the owner's name (a Cyrillic letter, a zero-width space, a direction mark, a control character) is refused with the rule named. A name with other characters that worked before is refused now.
+
 ### Added
 
 - MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page. `listReady` is `dragsilk ready`.
-- MCP: `write` and `execute` take an optional `agent`, the name of one call, so that subagents of one host session are told apart. The name follows the rules of `--agent`; a call as another name than the entry's goes into a session of its own under the host's.
+- MCP: `write` and `execute` take an optional `agent`, the name of one call, so that subagents of one host session are told apart. The name follows the one rule of an agent name; a call as another name than the entry's goes into a session of its own under the host's.
 - MCP: a write that finds the server away is kept in the data home's outbox, the one `dragsilk` uses, and answers `QUEUED, not recorded yet` (not a success, not an error). Reads stay errors; a program in `execute` fails as a whole and keeps nothing.
 - MCP: `feed` (the owner's changes since the last acknowledgement, a bounded page, oldest first) and `acknowledge` (by number, at most one page of `mcp_feed_max` per call, client and server; `all` is not offered by the client; not available in `execute`), for an agent host that polls instead of blocking in `dragsilk wait`. The setting `mcp_feed_max` sets the page.
 - MCP: decisions: `decision` reads one, `logDecision`, `editDecision` and `recommendDecision` are the command line's. Answering a decision is not offered over MCP; `editDecision` does not take `reopen`.

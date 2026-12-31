@@ -4,6 +4,7 @@
 // behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
 import { AGENT_MUTATIONS, AGENT_READS, DENIED_ARGS, type ReadEntry } from './agent-ops.ts';
+import { agentNameProblem } from '../lib/names.ts';
 import { DEFAULT_FEED_MAX, DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
 
 export interface ClientOptions {
@@ -81,20 +82,12 @@ export class TrackerFault extends Error {
 }
 
 const REFUSALS = new Set(['BAD_INPUT', 'NOT_FOUND', 'REFUSED', 'TOO_LARGE', 'BAD_REQUEST']);
-const OWNER_NAMES = new Set(['owner', 'owner, by comment']);
-const OWNER_NAME_RE = /^\s*owner/i; // src/lib/names.ts looksLikeOwner (this file imports nothing that is not plain)
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
-
 /**
- * Why `name` is not an agent name, or null: the rules of `--agent` and of the server (1 to 120 characters, none of them a
- * control character, and a name that starts with "owner" is the owner's own). `as(name)` and the MCP tools use it.
+ * Why `name` is not an agent name, or null: the rule of `--agent` and of the server, from one function (src/lib/names.ts):
+ * 1 to 120 printable ASCII characters (U+0020 to U+007E), no space at the start or the end, and not "owner...". `as(name)`
+ * and the MCP tools use it, so a refusal comes before anything is sent; the server applies the same rule to every caller.
  */
-export function agentNameProblem(name: unknown): string | null {
-  if (typeof name !== 'string' || name.trim() === '') return 'the agent name is empty: give your own agent name';
-  if (name.trim().length > 120 || CONTROL_RE.test(name)) return 'the agent name must be 1 to 120 plain characters';
-  if (OWNER_NAME_RE.test(name)) return 'an agent name must not start with "owner": that name is the owner\'s own. Use your own agent name (for example the work slug\'s agent).';
-  return null;
-}
+export { agentNameProblem };
 
 /** The root field of a one-field document: the first name after the first `{`. */
 export const rootField = (document: string): string => /\{\s*([A-Za-z_]\w*)/.exec(document)?.[1] ?? '';
@@ -109,9 +102,10 @@ function newRun(): string {
 
 /** A function per name of the agent table. The generated tracker() gives it its type. */
 export function bind(o: ClientOptions): Record<string, unknown> {
-  const entryBy = typeof o.by === 'string' ? o.by.trim() : '';
-  if (!entryBy) throw new Error('tracker({ by }): say who is calling (your agent name)');
-  if (OWNER_NAMES.has(entryBy.toLowerCase())) throw new Error(`"${entryBy}" is the owner's name. Use your own agent name.`);
+  if (typeof o.by !== 'string' || o.by.trim() === '') throw new Error('tracker({ by }): say who is calling (your agent name)');
+  const entryProblem = agentNameProblem(o.by);
+  if (entryProblem !== null) throw new Error(`tracker({ by }): ${entryProblem}`);
+  const entryBy = o.by;
   const base = (o.url ?? 'http://127.0.0.1:4600').replace(/\/+$/, '');
   const run = o.run ?? newRun();
   const waitMs = o.waitMs ?? 5000;
@@ -236,7 +230,7 @@ export function bind(o: ClientOptions): Record<string, unknown> {
       as: (name: string) => {
         const why = agentNameProblem(name);
         if (why !== null) throw new Error(why);
-        return clientFor(name.trim());
+        return clientFor(name);
       },
     };
     for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(by, name, args);

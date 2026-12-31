@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lastServerPort, lockPort } from '../server/lock.ts';
 import type { TrackerConfig } from '../config.ts';
-import { looksLikeOwner, OWNER_BY_COMMENT, OWNER_NAME_MESSAGE } from '../lib/names.ts';
+import { agentNameProblem, OWNER_BY_COMMENT } from '../lib/names.ts';
 import { homeIdOf, repoRoot, type Env } from '../env.ts';
 import { LONG_WAIT_MS, NotReachable, WAIT_MS, findServer, runQuery, sendMutation } from './client.ts';
 import type { CallOutcome, DoneOut } from './ops.ts';
@@ -43,7 +43,9 @@ export interface WriteSpec {
 
 /** An agent name that looks like the owner's is refused here, before anything is sent or saved. */
 function checkAgentName(by: string | null): string | null {
-  if (by !== null && by !== OWNER_BY_COMMENT && looksLikeOwner(by)) throw new TrackError(`"${by.slice(0, 40)}": ${OWNER_NAME_MESSAGE}`, true);
+  if (by === null || by === OWNER_BY_COMMENT) return by;
+  const why = agentNameProblem(by);
+  if (why !== null) throw new TrackError(`"${by.slice(0, 40)}": ${why}`, true);
   return by;
 }
 
