@@ -15,7 +15,10 @@ import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
 /** The size budget of what an agent reads (characters; about four make a token). design/open-source/features/typed-client.md */
-const BUDGET = { ts: 15000, index: 8000 };
+// Why these numbers: the generated file and INDEX.md are what an agent that uses the typed client reads, and they grew with the agent
+// surface (every write of the lead agent, the reads and their filters: 54 operations). 16000 characters of TypeScript and 9000 of index
+// are about 4000 and 2250 tokens: a fixed ceiling a new operation has to fit under (shorten a description first), not a measure of today.
+const BUDGET = { ts: 16000, index: 9000 };
 
 describe('the generated client is in step with its sources', () => {
   it('regenerating gives the committed files byte for byte (run node src/client/generate.ts when this fails)', () => {
@@ -154,6 +157,35 @@ describe('the runtime', () => {
     expect(s.sent).toHaveLength(1);
     await t.query(', # c\r\nfragment F on Query { __typename }\nquery { ...F }');
     expect(s.sent).toHaveLength(2);
+  });
+
+  it('the lists of work, items and releases are scoped to a project as `dragsilk list` scopes them: the default is the client\'s project hint, a bare release is qualified, backlog is that project\'s backlog', async () => {
+    const board = {
+      roadmapBoard: [
+        { release: { id: 'acme@backlog' }, entries: [{ items: [{ id: 'I-1', title: 'a', status: 'planned', release: 'acme@backlog', initiative: null }] }] },
+        { release: { id: 'other@backlog' }, entries: [{ items: [{ id: 'I-2', title: 'b', status: 'planned', release: 'other@backlog', initiative: null }] }] },
+        { release: { id: 'acme@0.8.0' }, entries: [{ items: [{ id: 'I-3', title: 'c', status: 'planned', release: 'acme@0.8.0', initiative: null }] }] },
+      ],
+    };
+    const ids = async (t: ReturnType<typeof tracker>, args: Record<string, unknown>) => ((await t.listItems(args as never)) as { rows: { id: string }[] }).rows.map((r) => r.id);
+    const mk = (project?: string, n = 4) => tracker({ by: 'agent-7', run: 'scope', fetch: stub(Array.from({ length: n }, () => json(200, { data: board }))).fetch, ...(project ? { project } : {}) });
+    const acme = mk('acme');
+    expect(await ids(acme, { release: 'backlog' })).toEqual(['I-1']); // not the other project's backlog
+    expect(await ids(acme, {})).toEqual(['I-1', 'I-3']); // the default project
+    expect(await ids(acme, { project: 'other' })).toEqual(['I-2']); // an argument overrides the hint
+    expect(await ids(acme, { project: 'all' })).toEqual(['I-1', 'I-2', 'I-3']);
+    const none = mk();
+    expect(await ids(none, { release: 'acme@backlog' })).toEqual(['I-1']); // a full id stays; no project: every project
+    expect(await ids(none, {})).toEqual(['I-1', 'I-2', 'I-3']);
+    await expect(mk('acme').listItems({ project: 'Not A Project' } as never)).rejects.toThrow(/is not a project id/);
+    // work and releases too
+    const rel = { releaseBoard: [{ id: 'acme@backlog', kind: 'shelf', status: 'planned', counts: { total: 1, done: 0 } }, { id: 'other@backlog', kind: 'shelf', status: 'planned', counts: { total: 2, done: 0 } }] };
+    const r = tracker({ by: 'agent-7', run: 'scope2', project: 'other', fetch: stub([json(200, { data: rel })]).fetch });
+    expect(((await r.listReleases({})) as { rows: { id: string; place: number }[] }).rows).toEqual([expect.objectContaining({ id: 'other@backlog', place: 1 })]);
+    const works = { works: [{ id: 'w1', title: 't', stage: 'build', state: 'running', waitingOn: null, release: [{ id: 'acme@0.8.0' }], inRelease: [], builds: [] }, { id: 'w2', title: 't', stage: 'build', state: 'running', waitingOn: null, release: [], inRelease: [{ id: 'other@0.8.0' }], builds: [] }] };
+    const w = tracker({ by: 'agent-7', run: 'scope3', project: 'acme', fetch: stub([json(200, { data: works }), json(200, { data: works })]).fetch });
+    expect(((await w.listWork({})) as { rows: { id: string }[] }).rows.map((x) => x.id)).toEqual(['w1']);
+    expect(((await w.listWork({ release: '0.8.0' })) as { rows: { id: string }[] }).rows.map((x) => x.id)).toEqual(['w1']);
   });
 
   it('runs where there is no AbortSignal and no crypto (a sandbox): with a run id it works, without one it says so', async () => {

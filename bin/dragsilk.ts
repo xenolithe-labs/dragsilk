@@ -9,6 +9,7 @@ import { stringify } from 'yaml';
 import { reposOf } from '../src/config.ts';
 import { loadInstallation } from '../src/profile/load.ts';
 import { findProjectHint, qualifyRelease, type ProjectHint } from '../src/cli/project-hint.ts';
+import { inProjectOf } from '../src/lib/project-scope.ts';
 import { assertNotWatched, homeIdOf, LIVE_NEO4J_URI, parseEnv, repoRoot } from '../src/env.ts';
 import { checkoutId } from '../src/lib/bugs.ts';
 import { LONG_WAIT_MS, NotReachable, WAIT_MS, findServer, runQuery } from '../src/cli/client.ts';
@@ -653,10 +654,7 @@ function projectHint(announce = true): ProjectHint | null {
 const qualify = (raw: string): string => qualifyRelease(raw, projectHint());
 /** True when a release id belongs to the project asked for (no project asked: everything does). */
 const inProject = (releaseId: string | null | undefined): boolean => {
-  const h = projectHint(false);
-  if (h === null || !releaseId) return true;
-  // a release with no project in its id (a database not migrated yet) belongs to every project
-  return !releaseId.includes('@') || releaseId.startsWith(`${h.project}@`);
+  return inProjectOf(projectHint(false)?.project ?? null, releaseId);
 };
 
 interface BundleT {
@@ -1643,7 +1641,7 @@ async function cmdMcp(argv: string[]): Promise<void> {
   if (positionals.length) throw new Usage(`mcp takes no arguments, not "${positionals[0]!.slice(0, 40)}"`);
   const m = await import('../src/mcp/command.ts');
   const session = values.session ?? process.env['DRAGSILK_SESSION'] ?? null; // read here, once: src/env.ts gains it with I-120
-  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session, cli: T }));
+  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session, cli: T, project: projectHint(false)?.project ?? null }));
 }
 
 async function cmdInfo(argv: string[]): Promise<void> {

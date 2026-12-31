@@ -23,6 +23,8 @@ export interface ClientOptions {
   listDefault?: number;
   /** The most rows of a list read, whatever `limit` says (the setting mcp_list_max). Default 100. */
   listMax?: number;
+  /** The project the lists of work, items and releases default to (the hint `dragsilk list` would use); an argument `project` overrides it, `all` means every project. */
+  project?: string;
   /** The most rows of one `feed` page (the setting mcp_feed_max). Default 20. */
   feedMax?: number;
   /**
@@ -225,7 +227,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     // a list read: only the variables its document declares go to the server; the filters and the limit are applied here
     const declared = new Set([...entry.document.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1]!));
     reads[name] = async (args?: Record<string, unknown>) => {
-      const a = defined(args);
+      const a0 = defined(args);
+      const a = o.project !== undefined && a0['project'] === undefined && list.args['project'] !== undefined ? { ...a0, project: o.project } : a0;
       const size = list.one !== undefined ? 1 : pageSize(a['limit'], list.feed === true ? feedLimits : limits); // before anything is sent: a bad limit costs no read
       const shape = SHAPES[list.shape];
       if (!shape) throw new Error(`the read ${name} names the shape "${list.shape}", which does not exist`);

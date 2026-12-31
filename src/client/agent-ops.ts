@@ -127,9 +127,9 @@ export const AGENT_READS = {
     document: 'query { turns { asOf rows { id kind who cause since } } }',
   },
   listWork: {
-    doc: 'The work items, by id: stage, state, release and the item each builds. Filters state, stage, release.',
+    doc: 'The work items, by id: stage, state, release and the item each builds. Filters state, stage, release, project.',
     document: 'query { works { id title stage state waitingOn release { id } inRelease { id } builds { id } } }',
-    list: { shape: 'work', row: '{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }', args: { state: 'string', stage: 'string', release: 'string' } },
+    list: { shape: 'work', row: '{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }', args: { state: 'string', stage: 'string', release: 'string', project: 'string' } },
   },
   feed: {
     doc: "What the owner changed since your last acknowledgement (dragsilk feed), oldest first, one page: n is the number acknowledge takes. Filters all (true: also the acknowledged), for (decision | comment), about (a record id). Poll it with limit 1 and read total: it never blocks.",
@@ -157,14 +157,14 @@ export const AGENT_READS = {
     list: { shape: 'queue', row: '{ place: number; id: string; title: string }', args: {} },
   },
   listItems: {
-    doc: "The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none).",
+    doc: "The roadmap's items in its order, with release and initiative. Filters release (a full id, or a version of the project), initiative (P-... or none), project.",
     document: 'query { roadmapBoard { release { id } entries { items { id title status release initiative } } } }',
-    list: { shape: 'items', row: '{ id: string; title: string; status: string; release: string | null; initiative: string | null }', args: { release: 'string', initiative: 'string' } },
+    list: { shape: 'items', row: '{ id: string; title: string; status: string; release: string | null; initiative: string | null }', args: { release: 'string', initiative: 'string', project: 'string' } },
   },
   listReleases: {
-    doc: 'Releases and shelves in the roadmap order: kind, status, item counts, bugs that hold it, work.',
+    doc: 'Releases and shelves in the roadmap order of the project (argument project): kind, status, item counts, bugs that hold it, work.',
     document: 'query { releaseBoard { id title kind status counts { total done k } heldBugCount workCount } }',
-    list: { shape: 'releases', row: '{ place: number; id: string; title: string | null; kind: string; status: string; items: number; done: number; heldBugs: number; work: number }', args: {} },
+    list: { shape: 'releases', row: '{ place: number; id: string; title: string | null; kind: string; status: string; items: number; done: number; heldBugs: number; work: number }', args: { project: 'string' } },
   },
   listInitiatives: {
     doc: 'Initiatives in the order of the Initiatives tab: status, progress, items per release, work by state.',

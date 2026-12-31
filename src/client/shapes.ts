@@ -2,6 +2,7 @@
 // functions of plain data: no imports, no network, no Node API, so the same code runs in the typed client and in the
 // sandbox. The table says which shape a read uses (`list` in src/client/agent-ops.ts); runtime.ts calls it after the
 // read, and cuts the rows to the limit.
+import { inProjectOf, qualifyReleaseIn } from '../lib/project-scope.ts';
 
 /** One page of a list: at most `limit` rows, how many there were, and whether more are left. */
 export interface Page<R> {
@@ -59,8 +60,15 @@ const byId = (a: Rec, b: Rec): number => String(a['id']).localeCompare(String(b[
 const num = (id: unknown): number => Number(String(id).replace(/\D/g, ''));
 const SEVERITY_RANK: Record<string, number> = { blocker: 0, unknown: 1, major: 2, minor: 3 };
 
-/** A release as the filter means it: the full id (`proj@0.8.0`) or only the version. */
-const inRelease = (release: unknown, wanted: string): boolean => typeof release === 'string' && (release === wanted || release.endsWith(`@${wanted}`));
+/** The project a list is scoped to: the `project` argument (`all` or none: every project). */
+const projectOf = (a: Args): string | null => {
+  const p = text(a, 'project');
+  if (p === undefined || p === 'all') return null;
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(p)) throw new Error(`project "${p.slice(0, 40)}" is not a project id (or all)`);
+  return p;
+};
+/** The release filter as `dragsilk list items --release` means it: a bare version gets the project, `backlog` is that project's backlog; the full id stays. */
+const inRelease = (release: unknown, wanted: string, project: string | null): boolean => typeof release === 'string' && release === qualifyReleaseIn(wanted, project);
 
 /** Each shape: the answer of its document (the one root field's value) and the arguments -> every row, in order. */
 export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
@@ -68,9 +76,10 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
     const state = text(a, 'state');
     const stage = text(a, 'stage');
     const release = text(a, 'release');
+    const project = projectOf(a);
     return list(data)
       .map((w) => ({ id: w['id'], title: w['title'], stage: w['stage'], state: w['state'], waitingOn: w['waitingOn'] ?? null, release: first(w['inRelease']) ?? first(w['release']), item: first(w['builds']) }))
-      .filter((w) => (state === undefined || w.state === state) && (stage === undefined || w.stage === stage) && (release === undefined || inRelease(w.release, release)))
+      .filter((w) => inProjectOf(project, w.release) && (state === undefined || w.state === state) && (stage === undefined || w.stage === stage) && (release === undefined || inRelease(w.release, release, project)))
       .sort(byId);
   },
   ready(data) {
@@ -85,13 +94,15 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
   items(data, a) {
     const release = text(a, 'release');
     const initiative = text(a, 'initiative');
+    const project = projectOf(a);
     return list(data)
       .flatMap((r) => list(r['entries']).flatMap((e) => list(e['items'])))
       .map((i) => ({ id: i['id'], title: i['title'], status: i['status'], release: (i['release'] as string | null) ?? null, initiative: (i['initiative'] as string | null) ?? null }))
-      .filter((i) => (release === undefined || inRelease(i.release, release)) && (initiative === undefined || (initiative === 'none' ? i.initiative === null : i.initiative === initiative)));
+      .filter((i) => inProjectOf(project, i.release) && (release === undefined || inRelease(i.release, release, project)) && (initiative === undefined || (initiative === 'none' ? i.initiative === null : i.initiative === initiative)));
   },
-  releases(data) {
-    return list(data).map((r, n) => {
+  releases(data, a) {
+    const project = projectOf(a);
+    return list(data).filter((r) => inProjectOf(project, r['id'] as string)).map((r, n) => {
       const c = (r['counts'] ?? {}) as Rec;
       return { place: n + 1, id: r['id'], title: r['title'] ?? null, kind: r['kind'], status: r['status'], items: c['total'], done: c['done'], heldBugs: r['heldBugCount'], work: r['workCount'] };
     });
