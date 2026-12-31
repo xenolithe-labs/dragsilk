@@ -14,7 +14,7 @@ import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
 /** The size budget of what an agent reads (characters; about four make a token). design/open-source/features/typed-client.md */
-const BUDGET = { ts: 24000, index: 10000 };
+const BUDGET = { ts: 15000, index: 8000 };
 
 describe('the generated client is in step with its sources', () => {
   it('regenerating gives the committed files byte for byte (run node src/client/generate.ts when this fails)', () => {

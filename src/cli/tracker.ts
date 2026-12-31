@@ -302,10 +302,11 @@ export class Tracker {
    * Before an MCP write is sent: send what is waiting in the outbox (the command line does it before every command). The reason the
    * waiting calls are still stuck, or null when nothing waits and this call may go first.
    */
-  async waitingBehind(): Promise<string | null> {
-    // this process stays up for hours: what it saw before is not what is true now
+  async waitingBehind(base?: string): Promise<string | null> {
+    // this process stays up for hours: what it saw before is not what is true now, and the server it was told to use is the one it writes to
     this.down = null;
     this.stuck = null;
+    if (base !== undefined) this.base = base;
     if (this.outbox.count() === 0) return null;
     this.replayDone = false;
     await this.replayFirst();

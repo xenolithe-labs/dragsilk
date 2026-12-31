@@ -35,7 +35,7 @@ Several agents of one host session (subagents) can share one `dragsilk mcp` proc
 - It is a name you give, not a proof: nothing checks that an agent is the one it says it is, on the command line (`--agent`) or here. Do not give two agents one name.
 - `claimWork` is made as the agent that claims, as `dragsilk claim --agent` is: the call is recorded as `args.agent`, and an `agent` that names someone else is refused. Its lease belongs to that agent.
 - A program in `execute` runs as the `agent` of its call, all of it. It cannot change the name inside the program (`tracker.as` is not offered to it).
-- **Both names are on the record.** A session is one run of one agent, so a call as another name than the entry's goes into a session of its own under the host's: with `--session host-1`, a write as `builder-2` is in the session `host-1.builder-2`, which belongs to the agent `builder-2` (characters a session id may not hold become `-`). Writes of the entry's own name stay in `host-1`. Without `--session` there is no session and the name alone is recorded. The leases of a claim are the session's, so each subagent holds its own.
+- **Both names are on the record.** A session is one run of one agent, so a call as another name than the entry's goes into a session of its own under the host's: with `--session host-1`, a write as `builder-2` is in the session `host-1.builder-2`, which belongs to the agent `builder-2` (characters a session id may not hold become `-`, and a short hash of the name is added then, so that two names never share a session). Writes of the entry's own name stay in `host-1`. Without `--session` there is no session and the name alone is recorded. The leases of a claim are the session's, so each subagent holds its own.
 - Reads (`read`, `context`, `search`) are not recorded and take no `agent`.
 
 ## Add it to your agent's configuration
@@ -74,13 +74,13 @@ The server has to be running.
 When the server goes away after `dragsilk mcp` started (it stopped, the database is down, nothing answers within 5 seconds), a **write** is kept in the outbox of the data home, the same one `dragsilk` uses (`outbox/calls.jsonl`, [protocol](protocol.md#when-the-server-is-not-reachable)), and the answer says plainly that it is not recorded yet. It is not an error and it is not a success:
 
 ```text
-QUEUED, not recorded yet: mcp setStage login-page. The tracker did not answer; the call is kept in this data home's outbox (1 waiting) and is sent, in order, by the next dragsilk command that reaches the tracker, or when the tracker starts. Do not send it again. Read before you rely on it.
+QUEUED, not recorded yet: mcp setStage login-page. The tracker did not answer; the call is kept in this data home's outbox (1 waiting) and is sent, in order, by the next call of the command line that reaches the tracker, or when the tracker starts. Do not send it again. Read before you rely on it.
 ```
 
 - **Do not send it again.** The call keeps the key it had, so it is applied once however often it is sent. Read (`read`, `context`) before you rely on what a queued write would have done: a queued `addItem` has no `I-` id yet, and a queued `ask` has no `W` number.
 - **The rules are the command line's.** The call is kept with the data home it was made in; a replay into another data folder sets it aside (`OTHER_HOME`, or `NO_HOME` for a line with no data home) and never sends it. With `DRAGSILK_URL` naming an address that is not this data home's own server, nothing is kept and the answer says so. The call keeps the agent name of that call and its session. Any operation of the table that writes may be kept; a call the server then refuses for its content is set aside in `outbox/refused.jsonl` with the reason (`dragsilk outbox` lists it).
 - **Order.** While earlier calls wait in the outbox, a new write is not sent before them: `dragsilk mcp` sends what waits first, and when that is still stuck the new call goes behind it (`QUEUED ... The tracker answers, but earlier saved calls could not be sent (...), so this one waits behind them`).
-- **Reads stay errors.** `read`, `context` and `search`-driven reads fail with `the tracker did not answer`, and nothing is kept.
+- **Reads stay errors.** `read` and `context` fail with `the tracker did not answer`, and nothing is kept.
 - **A program in `execute` fails as a whole** when the tracker does not answer: the answer is an error that says how many writes were applied before it, and nothing is kept, even when the program caught the error. Its writes are not queued; read what was recorded, then run what is missing again.
 - `"mcp_enabled": false` in the [settings](settings.md) turns it off: `dragsilk: the MCP server is switched off (setting mcp_enabled: false)`, exit 1.
 

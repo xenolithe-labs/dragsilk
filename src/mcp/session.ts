@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // The agent session of I-120 (branch oss/sessions-leases) on the writes of the MCP server. That branch adds
 // `caller.session` to the schema; a server without it refuses the field. So the session is sent only when the server's
 // own schema says CallerInput has it (asked once, by the standard introspection query), and never otherwise: on a server
@@ -15,7 +17,11 @@ export const SESSION_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 export function sessionFor(session: string, entryBy: string, by: string): string {
   if (by === entryBy) return session;
   const slug = by.replace(/[^A-Za-z0-9._:-]/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'agent';
-  return `${session}.${slug}`.slice(0, 128);
+  const plain = `${session}.${slug}`;
+  if (slug === by && plain.length <= 128) return plain;
+  // two names that become one id ("a b" and "a-b") or one that is cut would share a session, and the server refuses a session that
+  // belongs to another agent: a short hash of the name keeps them apart
+  return `${plain.slice(0, 121)}-${createHash('sha256').update(by).digest('hex').slice(0, 6)}`;
 }
 
 const PROBE = '{ __type(name: "CallerInput") { inputFields { name } } }';

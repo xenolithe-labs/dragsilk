@@ -402,9 +402,14 @@ describe('the MCP server against a real tracker server: parity with the command 
 
     it('a subagent gets a session under the host\'s, one per name; the entry\'s own name keeps the host\'s session', () => {
       expect(sessionFor('host-s1', 'host-agent', 'host-agent')).toBe('host-s1');
-      expect(sessionFor('host-s1', 'host-agent', 'sub 1/x')).toBe('host-s1.sub-1-x');
-      expect(sessionFor('host-s1', 'host-agent', '*').length).toBeGreaterThan(8);
+      expect(sessionFor('host-s1', 'host-agent', 'sub-1')).toBe('host-s1.sub-1');
+      // a name that is changed to fit (or cut) gets a short hash, so that two names never share a session id
+      expect(sessionFor('host-s1', 'host-agent', 'sub 1/x')).toMatch(/^host-s1\.sub-1-x-[0-9a-f]{6}$/);
+      expect(sessionFor('host-s1', 'host-agent', 'a b')).not.toBe(sessionFor('host-s1', 'host-agent', 'a-b'));
+      expect(sessionFor('host-s1', 'host-agent', '*')).not.toBe(sessionFor('host-s1', 'host-agent', 'agent'));
       expect(sessionFor('s'.repeat(128), 'a', 'b')).toHaveLength(128);
+      expect(sessionFor('host-s1', 'host-agent', 'n'.repeat(120))).toHaveLength(128);
+      expect(sessionFor('host-s1', 'host-agent', `${'n'.repeat(119)}x`)).not.toBe(sessionFor('host-s1', 'host-agent', `${'n'.repeat(119)}y`));
     });
 
     it('without agent the write is recorded as the entry; with agent, as that name; both numbered in the one run of the entry', async () => {
@@ -592,6 +597,26 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(sentTo).toEqual([]);
       expect(r.refused.map((x) => x.command)).toContain('mcp addNote x');
       expect(readRefused(home)).toContainEqual(expect.objectContaining({ clientKey: 'mcp-1/1', code: 'OTHER_HOME' }));
+    });
+  });
+
+  describe('I-154: the server comes back (fix)', () => {
+    it('after an outage the next write finds the server again, also with no DRAGSILK_URL: the base is the one the MCP serves, never a port scan cached as "nothing"', async () => {
+      const away = 45992;
+      const env = parseEnv({ DRAGSILK_HOME: S.home, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_PORT: String(away) }); // no DRAGSILK_URL
+      expect(env.url).toBeNull();
+      const cli = new Cli(env, loadConfig(env.configPath));
+      const box = new Outbox(join(S.home, 'outbox'));
+      const before = box.count();
+      await cli.keepForLater({ command: 'mcp addNote names-work', mutation: 'addNote', variables: { id: 'names-work', section: 'log', text: 'kept while away' }, by: 'sub-r', clientKey: 'regress/1' }, 'nothing is listening');
+      expect(box.count()).toBe(before + 1);
+      // still away: earlier calls wait, so the next write goes behind them
+      expect(await cli.waitingBehind(`http://127.0.0.1:${away}`)).not.toBeNull();
+      expect(await cli.waitingBehind(`http://127.0.0.1:${away}`)).not.toBeNull();
+      // the server is back: what waits is sent, in order, and this write may go first
+      expect(await cli.waitingBehind(S.url)).toBeNull();
+      expect(box.count()).toBe(before);
+      expect((await history('names-work')).some((c) => c.by === 'sub-r')).toBe(true);
     });
   });
 
