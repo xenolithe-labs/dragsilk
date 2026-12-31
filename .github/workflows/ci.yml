@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    tags-ignore: ['v*'] # a tag runs the release workflow, which calls this one
+    branches: ['**'] # a tag runs the release workflow, which calls this one; a filter on tags alone would also stop branch pushes
   pull_request:
   workflow_call:
 
