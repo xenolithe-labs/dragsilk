@@ -10,6 +10,8 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 - The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.
 
+- What an agent puts in an id or a title is cut and stripped of control and escape characters before it is kept in the outbox's `command`, and the server prints a refused outbox line without them (the server's terminal output is guarded as the command line's is).
+
 ### Added
 
 - MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page. `listReady` is `dragsilk ready`.

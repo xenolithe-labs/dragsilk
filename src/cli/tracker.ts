@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { lastServerPort, lockPort } from '../server/lock.ts';
 import type { TrackerConfig } from '../config.ts';
 import { agentNameProblem, OWNER_BY_COMMENT } from '../lib/names.ts';
+import { plainLine } from './terminal.ts';
 import { homeIdOf, repoRoot, type Env } from '../env.ts';
 import { LONG_WAIT_MS, NotReachable, WAIT_MS, findServer, runQuery, sendMutation } from './client.ts';
 import type { CallOutcome, DoneOut } from './ops.ts';
@@ -297,7 +298,7 @@ export class Tracker {
     this.refuseForeignWrite();
     if (why !== null) this.down = why;
     const by = checkAgentName(call.by);
-    return this.keepLine({ command: call.command, mutation: call.mutation, variables: call.variables, by }, call.clientKey, by, call.session);
+    return this.keepLine({ command: plainLine(call.command, 120), mutation: call.mutation, variables: call.variables, by }, call.clientKey, by, call.session);
   }
 
   /**

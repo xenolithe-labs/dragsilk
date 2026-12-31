@@ -3,7 +3,7 @@
 // decisions (I-157). Every block drives a real MCP client over an in-memory transport against a real test server, and
 // once over stdio as `dragsilk mcp`. Parity, not new power: what the server refuses an agent today is refused here too.
 // docs/mcp.md
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
@@ -567,6 +567,50 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect((unsent[1]!.call as { clientKey: string }).clientKey).toBe('down/2');
       } finally {
         await c.close();
+      }
+    });
+
+    it('the text an agent puts in an id or a title is cut and stripped of control and escape characters before it is kept in the command', async () => {
+      unsent.length = 0;
+      const c = await offline();
+      try {
+        const dirty = '\u001b]0;pwned\u0007\u001b[2Jslice\n\u202eevil' + 'x'.repeat(100);
+        await rawWrite(c, 'setStage', { id: dirty, stage: 'build' });
+        await rawWrite(c, 'newInitiative', { title: `\u001b[31m${'t'.repeat(60)}`, summary: 's', goal: 'g' });
+        for (const u of unsent) {
+          expect(u.command).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/);
+          expect(u.command.length).toBeLessThanOrEqual('mcp newInitiative '.length + 40);
+        }
+        expect(unsent[0]!.command).toBe(`mcp setStage ]0;pwned[2Jslice evil${'x'.repeat(16)}...`);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('the command line\'s keepForLater cuts a command it is given, and the server prints a refused line without control characters', async () => {
+      const own = await startTestServer();
+      const written: string[] = [];
+      const spy = vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array): boolean => {
+        written.push(String(chunk));
+        return true;
+      }) as typeof process.stderr.write);
+      try {
+        const env = parseEnv({ DRAGSILK_HOME: own.home, DRAGSILK_URL: 'http://127.0.0.1:45993', DRAGSILK_PORT: '45993', DRAGSILK_CONFIG: own.config, DRAGSILK_DATA: own.data });
+        const cli = new Cli(env, loadConfig(env.configPath));
+        await cli.keepForLater({ command: `mcp setStage \u001b]0;pwned\u0007\u001b[2J${'y'.repeat(300)}`, mutation: 'setStage', variables: { id: 'x', stage: 'build' }, by: 'plain-agent', clientKey: 'esc/1' }, 'nothing is listening');
+        const stored = (lines(join(own.home, 'outbox', 'calls.jsonl')) as { command: string }[]).find((l) => l.command.startsWith('mcp setStage'))!;
+        expect(stored.command).toMatch(/^mcp setStage \]0;pwned\[2Jy+\.\.\.$/);
+        expect(stored.command.length).toBe(120);
+        // a line written by hand with escape characters in its command: refused at replay, and the printed line is clean
+        const box = new Outbox(join(own.home, 'outbox'));
+        await box.append([{ v: 1 as const, at: new Date().toISOString(), command: 'mcp \u001b]0;pwned\u0007\u001b[2Jevil', mutation: 'setStage', variables: { id: 'no-such-work', stage: 'build' }, by: 'plain-agent', clientKey: 'esc/2', home: homeIdOf(own.home) }]);
+        await own.srv.jobs.replayNow();
+        const printed = written.join('');
+        expect(printed).toContain('refused a call from the outbox');
+        expect(printed).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+      } finally {
+        spy.mockRestore();
+        await own.close();
       }
     });
 

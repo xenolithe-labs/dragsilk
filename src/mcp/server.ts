@@ -10,6 +10,7 @@ import * as z from 'zod';
 import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../client/agent-ops.ts';
 import { collect, loadSchema, ROOT } from '../client/generate.ts';
 import { agentNameProblem } from '../lib/names.ts';
+import { plainLine } from '../cli/terminal.ts';
 import { TrackerFault, TrackerRefused, TrackerUnreachable, type Tracker } from '../client/tracker.gen.ts';
 import type { UnsentCall } from '../client/runtime.ts';
 import type { ProgramRunner } from './execute.ts';
@@ -135,7 +136,8 @@ export function createMcpServer(o: McpOptions): McpServer {
   /** A write the tracker did not get: put in the outbox of the data home, and said plainly. Not a success, and not an error to retry. */
   const kept = async (e: TrackerUnreachable, op: string, a: Record<string, unknown> | undefined): Promise<Answer> => {
     const unsent = e.call!;
-    const subject = typeof a?.['id'] === 'string' ? a['id'] : typeof a?.['title'] === 'string' ? a['title'].slice(0, 40) : '';
+    // what the agent wrote is data: cut, and without control or escape characters, before it is kept and before the server prints it
+    const subject = typeof a?.['id'] === 'string' ? plainLine(a['id'], 40) : typeof a?.['title'] === 'string' ? plainLine(a['title'], 40) : '';
     const command = `mcp ${op}${subject ? ` ${subject}` : ''}`;
     try {
       // the tracker answers but earlier calls wait (the client says so without sending): this one goes behind them
