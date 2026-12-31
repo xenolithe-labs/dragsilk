@@ -39,8 +39,9 @@ function fixedRandom(): (n: number) => Buffer {
   };
 }
 
-let pretend: 'mac' | 'phone' | 'public' = 'mac';
-const peerOverride = (r: string, l: string): { remote: string; local: string } => (pretend === 'phone' ? { remote: PHONE, local: MAC_LAN } : pretend === 'public' ? { remote: '8.8.8.8', local: MAC_LAN } : { remote: r, local: l });
+let pretend: 'mac' | 'phone' | 'public' | 'routed' = 'mac';
+/** routed: a device on another private network (10.20.0.0/24) that routes to the home address of this computer (Linux takes such a packet). */
+const peerOverride = (r: string, l: string): { remote: string; local: string } => (pretend === 'phone' ? { remote: PHONE, local: MAC_LAN } : pretend === 'public' ? { remote: '8.8.8.8', local: MAC_LAN } : pretend === 'routed' ? { remote: '10.20.0.5', local: MAC_LAN } : { remote: r, local: l });
 
 interface Out {
   status: number;
@@ -49,7 +50,7 @@ interface Out {
   json: () => any; // eslint-disable-line @typescript-eslint/no-explicit-any -- test helper: the shape differs per call
 }
 interface Opts {
-  as?: 'mac' | 'phone' | 'public';
+  as?: 'mac' | 'phone' | 'public' | 'routed';
   host?: string;
   headers?: Record<string, string>;
   body?: string | Buffer;
@@ -84,8 +85,11 @@ beforeAll(() => {
     printed.push(String(chunk));
     return (w as (...a: unknown[]) => boolean)(chunk, ...rest);
   }) as typeof process.stdout.write;
-  vi.spyOn(process.stdout, 'write').mockImplementation(grab(process.stdout.write.bind(process.stdout)));
-  vi.spyOn(process.stderr, 'write').mockImplementation(grab(process.stderr.write.bind(process.stderr)));
+  // the real writers are taken before the spies replace them (an argument read after spyOn would be the spy itself: endless recursion)
+  const out = process.stdout.write.bind(process.stdout);
+  const err = process.stderr.write.bind(process.stderr);
+  vi.spyOn(process.stdout, 'write').mockImplementation(grab(out));
+  vi.spyOn(process.stderr, 'write').mockImplementation(grab(err));
 });
 
 // ───────────────────────────── the server on a fake network ─────────────────────────────
@@ -622,6 +626,19 @@ describe('home networks only', () => {
     }
   });
 
+  it('a virtual bridge of this computer (docker0) is not adopted at the first start; only the real network becomes home', async () => {
+    const withBridge = new Lan({ interfaces: () => ({ ...ifaces(), docker0: [{ address: '172.17.0.1', netmask: '255.255.0.0', cidr: '172.17.0.1/16', internal: false, family: 'IPv4' } as NetworkInterfaceInfo] }), localHostName: () => 'Test-Mac' });
+    const s = await home({ lan: withBridge });
+    try {
+      expect(s.adopted).toEqual(['192.168.68.0/24']);
+      const st = (await net('/api/network')).json();
+      expect(st).toMatchObject({ state: 'home', subnets: ['192.168.68.0/24'], homeNetworks: ['192.168.68.0/24'] });
+      expect(st.addresses).not.toContain(`172.17.0.1:${P5}`);
+    } finally {
+      await s.close();
+    }
+  });
+
   it('a device on the network cannot add a network, paired or not', async () => {
     const s = await home({ homeNetworks: ['192.168.68.0/24'] });
     try {
@@ -647,6 +664,12 @@ describe('home networks only', () => {
 describe('addresses that are refused', () => {
   it('a peer that is not this computer or a private address is dropped without an answer', async () => {
     await expect(call(P, 'GET', '/pair', { as: 'public', host: `${MAC_LAN}:${P}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
+  });
+  it('a device on another private network that dials the home address of this computer is dropped too; a phone on the home network is answered', async () => {
+    // both ends must be on a home network: here the home network is the one MAC_LAN is on (adopted from fakeLan), the peer is not on it
+    await expect(call(P, 'GET', '/pair', { as: 'routed', host: `${MAC_LAN}:${P}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
+    await expect(call(P, 'GET', '/pair/hello', { as: 'routed', host: `${MAC_LAN}:${P}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
+    expect((await call(P, 'GET', '/pair/hello', { as: 'phone', host: `${MAC_LAN}:${P}` })).text).toBe('dragsilk');
   });
   it(`the start text has the ${LOCAL} name first, then the addresses, the macOS prompt, the off switch, a QR of the plain address and no secret`, () => {
     const text = networkStartupText({ on: true, addresses: [`test-mac${LOCAL}:${P}`, `${MAC_LAN}:${P}`], locked: false });
@@ -864,6 +887,84 @@ describe.skipIf(!REAL_LAN)('real LAN address of this computer', () => {
       });
     expect(await dial('127.0.0.1')).toBe('open');
     expect(await dial(REAL_LAN!)).toBe('ECONNREFUSED');
+  });
+});
+
+// ───────────────────────────── failures of the listeners ─────────────────────────────
+describe('the network listeners under failure', () => {
+  const start = (port: number, extra: Record<string, unknown> = {}): Promise<Awaited<ReturnType<typeof startServer>>> =>
+    startServer({ ownerToken: TEST_OWNER_TOKEN, neo4j: testNeo(), dataDir: tmp(), config: S.cfg, port, webDist: join(tmp(), 'x'), lan: fakeLan(), networkBind: 'each-address', pairing: { random: fixedRandom() }, ...extra });
+  const until = async (ok: () => boolean, ms = 5000): Promise<void> => {
+    const end = Date.now() + ms;
+    while (!ok()) {
+      if (Date.now() > end) throw new Error('timed out');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+
+  it('a throw while the addresses are re-read is one line on stderr, and the refresh goes on', async () => {
+    const PF = await systemPort();
+    let calls = 0;
+    const before = printed.length;
+    const s = await start(PF, {
+      network: true,
+      networkRefreshMs: 40,
+      bindAddresses: () => {
+        calls++;
+        if (calls === 2) throw new Error('interfaces could not be read');
+        return [];
+      },
+    });
+    try {
+      await until(() => calls >= 4); // the tick after the throw ran, and the one after that
+      const lines = printed.slice(before).join('').split('\n').filter((l) => l.includes("could not re-read this computer's addresses"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('interfaces could not be read');
+      expect(s.networkOn()).toBe(true);
+      expect((await call(PF, 'GET', '/graphql', { host: `127.0.0.1:${PF}` })).status).toBe(200);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('an error a listener reports after its start (accept failing with EMFILE) is one line, not a crash; both listeners keep answering', async () => {
+    const before = printed.length;
+    const emfile = Object.assign(new Error('accept EMFILE'), { code: 'EMFILE' });
+    for (const srv of [S.srv.server, ...S.srv.lanServers()]) expect(() => srv.emit('error', emfile)).not.toThrow();
+    expect(printed.slice(before).join('')).toMatch(new RegExp(`the listener on 127\\.0\\.0\\.1:${P} reported EMFILE; it keeps listening`));
+    expect((await call(P, 'GET', '/graphql')).status).toBe(200);
+  });
+
+  it('an "off" that arrives while an "on" is still binding ends with the network off', async () => {
+    const PF = await systemPort();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached: () => void = () => undefined;
+    const binding = new Promise<void>((r) => (reached = r));
+    const s = await start(PF, {
+      network: false,
+      bindAddresses: async () => {
+        reached();
+        await gate; // the "on" is still binding
+        return [];
+      },
+    });
+    try {
+      const switchTo = (on: boolean): Promise<Out> => call(PF, 'POST', '/api/network', { host: `127.0.0.1:${PF}`, headers: PAGE_MAC, body: JSON.stringify({ on }) });
+      const on = switchTo(true);
+      await binding;
+      const off = switchTo(false);
+      await new Promise((r) => setTimeout(r, 200)); // the "off" has reached the server
+      release();
+      expect((await on).status).toBe(200);
+      expect((await off).json()).toMatchObject({ on: false });
+      expect(s.networkOn()).toBe(false);
+      expect((await call(PF, 'GET', '/api/network', { host: `127.0.0.1:${PF}` })).json()).toMatchObject({ on: false });
+      expect(s.lanServers()).toEqual([]);
+    } finally {
+      release();
+      await s.close();
+    }
   });
 });
 

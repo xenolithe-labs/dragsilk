@@ -78,15 +78,33 @@ export function classifyPeer(remote: string | undefined, local: string | undefin
 }
 
 /**
- * Every private IPv4 address of this computer now (not loopback, not public, no IPv6): where the network listener listens when it
- * listens on each address (Linux refuses 0.0.0.0 beside 127.0.0.1 on one port). A home network is not asked here: the address
- * rules refuse a device on another network per connection, so a change of the home list needs no new listener.
+ * The interfaces that are virtual bridges, tunnels or VM networks of this computer, by name: the one list of them. Node reports no
+ * property that tells a virtual interface from a real one (os.networkInterfaces() gives address, netmask, family, mac, internal,
+ * cidr, scopeid), so the name decides. Their networks are never adopted as home networks, and in the per-address mode they are
+ * not listened on unless the owner names their network in `home_networks` by hand.
+ *   Linux:  docker0 and other docker<n>, br-<id> (compose networks), veth*, virbr* (libvirt), lxcbr*, lxdbr*, podman*, cni*, flannel*,
+ *           tun*, tap*, wg* (WireGuard)
+ *   macOS:  utun* (VPNs), bridge* (VM shared networks, Internet Sharing), vmnet* (VMware), vboxnet* (VirtualBox, also on Linux)
+ * A bridge the owner made for the home LAN itself (`br0` on a server) is not on the list: `br-` needs the dash, as Docker names them.
  */
-export function privateIpv4Addresses(interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces): string[] {
+const VIRTUAL_INTERFACE = /^(docker\d|br-|veth|virbr|lxcbr|lxdbr|podman|cni|flannel|tun\d|tap\d|wg\d|utun\d|bridge\d|vmnet\d|vboxnet\d)/;
+export const isVirtualInterface = (name: string): boolean => VIRTUAL_INTERFACE.test(name);
+
+const isV4 = (i: NetworkInterfaceInfo): boolean => i.family === 'IPv4' || (i.family as unknown) === 4;
+
+/**
+ * The private IPv4 addresses of this computer now (not loopback, not public, no IPv6) where the network listener listens when it
+ * listens on each address (Linux refuses 0.0.0.0 beside 127.0.0.1 on one port): every one of a real interface, and one of a virtual
+ * interface only when `isHome` says its network was named a home network. Another real network's address is listened on; the address
+ * rules refuse its devices per connection.
+ */
+export function privateIpv4Addresses(interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces, isHome: (address: string) => boolean = () => false): string[] {
   const out: string[] = [];
-  for (const infos of Object.values(interfaces())) {
+  for (const [name, infos] of Object.entries(interfaces())) {
     for (const i of infos ?? []) {
-      if ((i.family === 'IPv4' || (i.family as unknown) === 4) && !i.internal && isPrivateIp(i.address) && !out.includes(i.address)) out.push(i.address);
+      if (!isV4(i) || i.internal || !isPrivateIp(i.address) || out.includes(i.address)) continue;
+      if (isVirtualInterface(name) && !isHome(i.address)) continue;
+      out.push(i.address);
     }
   }
   return out;
@@ -130,6 +148,10 @@ export interface Iface {
   address: string;
   /** The network it is on, `192.168.68.0/24`. */
   subnet: string;
+  /** The interface's name (`en0`, `docker0`). */
+  name: string;
+  /** A virtual bridge, tunnel or VM network of this computer (isVirtualInterface). */
+  virtual: boolean;
 }
 
 /**
@@ -181,12 +203,12 @@ export class Lan {
     const now = this.deps.now();
     if (!this.addrs || now - this.addrs.at >= ADDRESS_TTL_MS) {
       const list: Iface[] = [];
-      for (const infos of Object.values(this.deps.interfaces())) {
+      for (const [name, infos] of Object.entries(this.deps.interfaces())) {
         for (const i of infos ?? []) {
-          if (!((i.family === 'IPv4' || (i.family as unknown) === 4) && !i.internal && isPrivateIp(i.address)) || list.some((x) => x.address === i.address)) continue;
+          if (!(isV4(i) && !i.internal && isPrivateIp(i.address)) || list.some((x) => x.address === i.address)) continue;
           const bits = (i.cidr ? Number(i.cidr.split('/')[1]) : NaN) || netmaskBits(i.netmask);
           const subnet = subnetOf(i.address, bits);
-          if (subnet) list.push({ address: i.address, subnet });
+          if (subnet) list.push({ address: i.address, subnet, name, virtual: isVirtualInterface(name) });
         }
       }
       // a link-local address (169.254.x.x: no DHCP answer, or a direct cable) goes last: the self-check and the first pairing address are the
@@ -197,14 +219,27 @@ export class Lan {
     return this.addrs.list;
   }
 
-  /** The networks this computer is on now (private ones). */
+  /** The networks this computer is on now (private ones of real interfaces: a virtual bridge or tunnel is not a network it is on). */
   currentSubnets(): string[] {
-    return [...new Set(this.interfacesNow().map((i) => i.subnet))];
+    return [...new Set(this.interfacesNow().filter((i) => !i.virtual).map((i) => i.subnet))];
   }
 
-  /** The private IPv4 addresses of this computer now that are on a home network (all of them when no home list is set). */
+  /**
+   * The private IPv4 addresses of this computer now that are on a home network (all of a real interface when no home list is set).
+   * An address of a virtual interface counts only when its network is named in the home list.
+   */
   addresses(): string[] {
-    return this.interfacesNow().filter((i) => this.isHome(i.address)).map((i) => i.address);
+    return this.interfacesNow().filter((i) => (this.home === null ? !i.virtual : this.isHome(i.address))).map((i) => i.address);
+  }
+
+  /** The home networks that hold an address of a virtual interface of this computer, with that interface (the start-up line warns about them). */
+  virtualHomes(): { network: string; iface: string }[] {
+    const out: { network: string; iface: string }[] = [];
+    for (const network of this.home ?? []) {
+      const i = this.interfacesNow().find((x) => x.virtual && inSubnet(x.address, network));
+      if (i) out.push({ network, iface: i.name });
+    }
+    return out;
   }
 
   isHome(address: string): boolean {

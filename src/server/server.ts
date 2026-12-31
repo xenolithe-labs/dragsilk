@@ -38,7 +38,7 @@ import type { GqlContext } from '../graph/resolvers.ts';
 import { MAX_EVIDENCE_BYTES } from '../lib/evidence-source.ts';
 import { documentTooBig } from './limits.ts';
 import { Cap, evidenceHeaders, kindOfFile, plainName, safeName, send, serveFile } from './files.ts';
-import { Lan, classifyPeer, normalizeIp, parseCidr, privateIpv4Addresses, type PeerKind } from './network.ts';
+import { Lan, classifyPeer, inSubnet, normalizeIp, parseCidr, privateIpv4Addresses, type PeerKind } from './network.ts';
 import { networkStartupText, networkWanted } from './startup.ts';
 import { COOKIE_MAX_AGE_S, COOKIE_NAME, Pairing, type Device, type PairingOptions } from './pairing.ts';
 import { notPairedPage, pairedPage, type PairState } from './pairpage.ts';
@@ -109,8 +109,10 @@ export interface ServerOptions {
    * default elsewhere: Linux answers EADDRINUSE to 0.0.0.0 beside 127.0.0.1). A test sets it to run the other platform's way.
    */
   networkBind?: 'wildcard' | 'each-address';
-  /** Test hook: the addresses `each-address` listens on (default: privateIpv4Addresses() of network.ts, the real interfaces). */
-  bindAddresses?: () => string[];
+  /** Test hook: the addresses `each-address` listens on (default: privateIpv4Addresses() of network.ts, the real interfaces). It may answer later (a promise). */
+  bindAddresses?: () => string[] | Promise<string[]>;
+  /** Test hook: how often `each-address` re-reads the addresses (default 3000 ms). */
+  networkRefreshMs?: number;
 }
 
 export interface Running {
@@ -418,10 +420,14 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
     const a = { remote: normalizeIp(sock.remoteAddress), local: normalizeIp(sock.localAddress) };
     return opts.peerOverride ? opts.peerOverride(a.remote, a.local) : a;
   };
-  /** loopback / lan / refused. A device is served only through an address of this computer that is on a home network. */
+  /**
+   * loopback / lan / refused. A device is served only when both ends are on a home network: the address of this computer it dialled,
+   * and its own. (Linux takes a packet for any local address on any interface: a device on another network that routes to a home
+   * address of this computer is still not on the home network.)
+   */
   const peerKindOf = (a: { remote: string; local: string }): PeerKind => {
     const k = classifyPeer(a.remote, a.local);
-    return k === 'lan' && !lan.isHome(a.local) ? 'refused' : k;
+    return k === 'lan' && !(lan.isHome(a.local) && lan.isHome(a.remote)) ? 'refused' : k;
   };
   /** The names an Origin may carry besides the loopback ones: only with the network on. */
   const extraOrigins = (): string[] => (networkOn ? lan.originHosts(port) : []);
@@ -559,12 +565,12 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       const b = await json();
       if (typeof b['on'] !== 'boolean') throw new Refusal('"on" must be true or false', 400, 'BAD_INPUT');
       if (opts.networkLocked) throw new Refusal('DRAGSILK_NETWORK is set where the tracker was started, so this switch cannot change it. Unset it and restart the tracker.', 409, 'REFUSED');
-      if (b['on'] && !networkOn) {
-        const fresh = adoptHome();
+      // Decided in the queue (openNetwork, closeNetwork), not here: an "off" that arrives while an "on" is still binding ends off.
+      if (b['on']) {
+        const fresh = !networkOn && adoptHome();
         await openNetwork();
         if (fresh) saveSettings({ home_networks: homeNets });
-      }
-      if (!b['on'] && networkOn) await closeNetwork();
+      } else await closeNetwork();
       networkSaved = saveSettings({ network_access: b['on'] });
       return send(res, 200, networkStatus());
     }
@@ -580,6 +586,7 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       if (remove) homeNets = homeNets.filter((c) => c !== remove);
       lan.setHome(homeNets);
       networkSaved = saveSettings({ home_networks: homeNets });
+      await refreshNetwork(); // a virtual bridge's network named (or removed) here is listened on (or not) now
       return send(res, 200, networkStatus());
     }
     if (path === '/api/network/check' && method === 'POST') {
@@ -825,6 +832,8 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       srv.once('error', onError);
       srv.listen(p, host, () => {
         srv.off('error', onError);
+        // an error after the start (accept failing with EMFILE when no file descriptor is left) is one line, not a crash
+        srv.on('error', (e: NodeJS.ErrnoException) => process.stderr.write(`tracker: the listener on ${host}:${p} reported ${e.code ?? e.message}; it keeps listening\n`));
         done('ok');
       });
     });
@@ -843,8 +852,10 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
   // IPv4 address, and the list is re-read every few seconds while the network is on. Either way the computer's own listener stays
   // alone on 127.0.0.1 and the port is the same (a paired phone remembers the address).
   const bindMode = opts.networkBind ?? (process.platform === 'darwin' ? 'wildcard' : 'each-address');
-  const bindHosts = (): string[] => (bindMode === 'wildcard' ? ['0.0.0.0'] : (opts.bindAddresses ?? privateIpv4Addresses)());
-  const NETWORK_REFRESH_MS = 3000;
+  // a virtual bridge or tunnel is listened on only when the owner named its network in home_networks (network.ts isVirtualInterface)
+  const isNamedHome = (a: string): boolean => homeNets.some((c) => inSubnet(a, c));
+  const bindHosts = async (): Promise<string[]> => (bindMode === 'wildcard' ? ['0.0.0.0'] : opts.bindAddresses ? await opts.bindAddresses() : privateIpv4Addresses(undefined, isNamedHome));
+  const NETWORK_REFRESH_MS = opts.networkRefreshMs ?? 3000;
   /** host -> its listener; empty while the network is off. */
   const lanServers = new Map<string, Server>();
   const reportedInUse = new Set<string>();
@@ -862,7 +873,7 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
    * stderr per address, and it is tried again at the next refresh. An address that left meanwhile (EADDRNOTAVAIL) is skipped.
    */
   async function syncNetwork(on: boolean, strict: boolean): Promise<void> {
-    const want = new Set(on ? bindHosts() : []);
+    const want = new Set(on ? await bindHosts() : []);
     for (const [host, s] of [...lanServers]) {
       if (want.has(host)) continue;
       lanServers.delete(host);
@@ -897,6 +908,7 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
   // and no refresh timer outlives an "off".
   async function openNetwork(): Promise<void> {
     await serially(async () => {
+      if (networkOn) return; // on already (two "on" in a row)
       try {
         await syncNetwork(true, true);
       } catch (e) {
@@ -905,7 +917,14 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       }
       networkOn = true;
       if (bindMode === 'each-address' && !netTimer) {
-        netTimer = setInterval(() => void refreshNetwork(), NETWORK_REFRESH_MS);
+        // a throw (os.networkInterfaces() can fail in a sandbox) is one line, and the next tick tries again
+        netTimer = setInterval(
+          () =>
+            void refreshNetwork().catch((e: unknown) => {
+              process.stderr.write(`tracker: could not re-read this computer's addresses for the network listener (${e instanceof Error ? e.message : String(e)}); trying again in ${NETWORK_REFRESH_MS / 1000} s\n`);
+            }),
+          NETWORK_REFRESH_MS,
+        );
         netTimer.unref();
       }
     });
@@ -1073,7 +1092,7 @@ if (import.meta.main) {
     process.stdout.write(`tracker: ${r.url}  (database ${env.neo4jUri}, evidence files in ${env.dataDir}/evidence/files)\n`);
     const addresses = r.networkOn() ? r.lan.displayAddresses(r.port) : [];
     const other = r.networkOn() && addresses.length === 0 ? r.lan.currentSubnets() : [];
-    process.stdout.write(networkStartupText({ on: r.networkOn(), addresses, locked: env.network !== null, adopted: r.adopted, otherNetworks: other }));
+    process.stdout.write(networkStartupText({ on: r.networkOn(), addresses, locked: env.network !== null, adopted: r.adopted, otherNetworks: other, virtualHomes: r.lan.virtualHomes() }));
     // one line when it is asked to stop (Ctrl+C, a stop signal): the person sees that it ended and that the data is kept
     const stop = (): void =>
       void r.close().then(() => {

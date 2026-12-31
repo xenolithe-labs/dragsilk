@@ -44,7 +44,7 @@ A file that is not valid stops the start with one message that names the file, t
 | `port` | `4600` | The server's port, 4600 to 4610 (the command line looks on those ports). `DRAGSILK_PORT` overrides it and may be 1024 to 65535. With network access on, the port stays the first one and the server stops if it is taken. |
 | `default_project` | none | The project `dragsilk` uses when nothing else names one. |
 | `network_access` | `false` | Let other devices on your home network open the page. See [device access](#device-access). `DRAGSILK_NETWORK=0` or `1` overrides it. |
-| `home_networks` | `[]` | Private IPv4 networks (CIDR, for example `192.168.1.0/24`) the page opens to. Empty at the first start with network access on: the networks this computer is on become home networks. |
+| `home_networks` | `[]` | Private IPv4 networks (CIDR, for example `192.168.1.0/24`) the page opens to. Empty at the first start with network access on: the networks this computer is on become home networks, except virtual bridges, tunnels and VM networks (Docker's `docker0` and `br-…`, libvirt, VPN tunnels, VMware, VirtualBox; the list is `isVirtualInterface` in `src/server/network.ts`). Such a network is served only when you name it here by hand; the start-up output names each one that is listed. |
 | `backup_dir` | none | Folder the server copies the evidence files and the graph export to, after changes. Without it no backup is made, and the page and `dragsilk backup` say so. |
 | `sync_interval_seconds` | `30` | Seconds between two reads of your repositories. 5 to 86400. |
 | `export_delay_seconds` | `30` | Seconds after the last change before the graph is exported and committed in the data home. 1 to 3600. |
@@ -101,7 +101,8 @@ How it works and what it does not protect against:
 - The phone gets a cookie of 32 random bytes, valid 400 days. The server keeps only its hash, in `.secrets/devices.json` (mode 600), never in the graph, the export or a log.
 - Attempts to redeem a code are limited to 10 a minute per address.
 - The page is plain http, for a home network only. Anyone who can watch that network's traffic can copy the cookie, and **a paired device acts as the owner**: it can answer decisions. Pair only on a network where every device is yours.
-- On a network that is not a home network the page serves nobody but this computer. The database never listens on the network.
+- On a network that is not a home network the page serves nobody but this computer. A device is served only when both its own address and the address of this computer it dialled are on a home network. The database never listens on the network.
+- Containers and virtual machines on this computer are not on your home network: their bridges are never made home networks by themselves, and on Linux they are not listened on. To open the page to one, add its network to `home_networks`. An older start may have saved such a network: the start-up output then says `Home network … is a virtual bridge of this computer (…)`; remove it unless you mean it.
 - The computer's own requests come in on 127.0.0.1. Requests from the network come in on a separate, restricted listener at the same port: on macOS one on all IPv4 addresses, on Linux one on each private IPv4 address of the computer (Linux does not let the two share a port otherwise), followed as the addresses change ([known limits](known-limits.md#network-access)). A request is the computer's own only when it came from a loopback address (127.0.0.0/8) to the computer's own listener; one that came in on the network listener never is, whatever its addresses or headers say. Switching network access off closes the network listener; the computer's own connections stay.
 
 See [security](security.md).

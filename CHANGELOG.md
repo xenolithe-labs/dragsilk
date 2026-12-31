@@ -28,6 +28,10 @@ First public version.
 ### Fixed
 
 - Network access now starts on Linux. The network listener bound 0.0.0.0 at the port the computer's own listener holds on 127.0.0.1; macOS allows that, Linux answers EADDRINUSE, so the start stopped with "Port N is already in use". On Linux the network listener now listens on each private IPv4 address of the computer, at the same port, and follows address changes every 3 seconds ([known limits](docs/known-limits.md#network-access)). On macOS the listener stays on 0.0.0.0. One tightening on every platform: a connection that came in on the network listener is never the computer's own, even from a loopback alias such as 127.0.0.2 (macOS used to serve that as the computer). Otherwise who counts as the computer did not change: a connection from a loopback address to a loopback address.
+- A device is served only when both its own address and the address it dialled are on a home network (before, only the address dialled was checked, so a device on another network that routed to a home address of the computer got the pairing page).
+- Virtual bridges, tunnels and VM networks (Docker's `docker0` and `br-…`, libvirt, VPN tunnels, VMware, VirtualBox) are no longer adopted as home networks at the first start, and on Linux they are not listened on, unless you name them in `home_networks`. A home network saved earlier that is one of them is kept, and the start-up output says so.
+- A failure while the addresses are re-read, or an error a listener reports after its start (such as EMFILE), is one line on stderr instead of ending the server.
+- Switching network access off while it is still being switched on now ends with it off.
 
 ### Security
 
