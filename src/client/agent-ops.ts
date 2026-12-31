@@ -34,7 +34,7 @@ export const AGENT_MUTATIONS = {
   recommendDecision: 'Change the recommended option of an open decision, with the reason; the owner gets a comment.',
   newWork: 'Make a work item: id (the slug), title, summary, and the item it builds (item, or from a bug or an item).',
   addItem: 'Add an item to an open release: title, release (its full id), summary; description and context are optional. Answers the new id (I-...).',
-  editItem: 'Change an item: title, description, status (planned | in-progress | done | dropped). Not its release: the owner moves items.',
+  editItem: 'Change an item: title, description, status (planned | in-progress | done | dropped). The MCP client does not send release: the owner moves items (the server itself accepts it from any agent).',
   setItemStatus: 'Set an item\'s status: planned | in-progress | done | dropped.',
   setItemInitiative: 'Put an item in an initiative (P-...), or in none (initiative: null); before = an item of that initiative it goes before.',
   linkItem: 'Link an item to a work item (it builds the item), a bug (it covers it) or a decision (it is about it).',
@@ -50,7 +50,7 @@ export const AGENT_MUTATIONS = {
  * any caller; the owner decides this and the client refuses them before anything is sent (over MCP and in a program).
  */
 export const DENIED_ARGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  editItem: { release: 'moving an item to another release is the owner\'s: ask with dragsilk ask' },
+  editItem: { release: 'moving an item to another release is the owner\'s: ask with dragsilk ask. The MCP client refuses it; the server accepts it from any agent' },
   editDecision: { reopen: 'reopening an answered decision takes the owner\'s answer off the page: command line only, dragsilk decision <W-id> --reopen' },
   acknowledge: { all: 'the feed is a bounded page: acknowledge the numbers you read' },
 };

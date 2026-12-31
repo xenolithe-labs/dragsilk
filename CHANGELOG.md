@@ -19,7 +19,6 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.
 - What an agent puts in an id or a title is cut and stripped of control and escape characters before it is kept in the outbox's `command`, and the server prints a refused outbox line without them (the server's terminal output is guarded as the command line's is).
 - The docs of the MCP channel say that three denials (`editItem` `release`, `editDecision` `reopen`, `acknowledge` `all`) are the client's, that an agent's write has no undo by the owner (the `write` tool description said it did), and what `dragsilk mcp` does at start-up with `DRAGSILK_URL` (it checks the address once and stops when nothing answers). The typed client keeps at most 32 per-name clients.
-
 - The typed client's `query()` parses its document and refuses any operation that is not a query (and a document that does not parse), instead of matching the text: a leading comma, a carriage return after a comment or a leading fragment definition hid a mutation from the old check.
 
 ### Added

@@ -35,7 +35,7 @@ Writes (each returns Done):
 - `recommendDecision({ id, option, why })` Change the recommended option of an open decision, with the reason; the owner gets a comment.
 - `newWork({ id, title, release?, item?, from?, summary?, context? })` Make a work item: id (the slug), title, summary, and the item it builds (item, or from a bug or an item).
 - `addItem({ title, release, group?, description?, summary?, context? })` Add an item to an open release: title, release (its full id), summary; description and context are optional. Answers the new id (I-...).
-- `editItem({ id, title?, description?, status?, group?, release? })` Change an item: title, description, status (planned | in-progress | done | dropped). Not its release: the owner moves items.
+- `editItem({ id, title?, description?, status?, group?, release? })` Change an item: title, description, status (planned | in-progress | done | dropped). The MCP client does not send release: the owner moves items (the server itself accepts it from any agent).
 - `setItemStatus({ id, status })` Set an item's status: planned | in-progress | done | dropped.
 - `setItemInitiative({ id, initiative?, before? })` Put an item in an initiative (P-...), or in none (initiative: null); before = an item of that initiative it goes before.
 - `linkItem({ id, target })` Link an item to a work item (it builds the item), a bug (it covers it) or a decision (it is about it).

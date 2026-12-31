@@ -13,7 +13,11 @@ import { cleanup, startTestServer, TRACK, trackEnv, writeConfigFile, testConfig,
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
-/** The tool list's size budget in tokens (characters / 4). The study (CODE-EXECUTION.md) put three code-mode tools at about 600. */
+/**
+ * The tool list's size budget in tokens (characters / 4). Every session of every agent pays for the whole list before it does anything,
+ * so it is a fixed ceiling, not today's size: a new description or argument has to fit under it or be shortened. The study
+ * (CODE-EXECUTION.md) put three code-mode tools at about 600; the operations behind the tools are found with `search`, not listed here.
+ */
 const TOOL_LIST_BUDGET_TOKENS = 600;
 
 type Text = { content: { type: string; text?: string }[]; isError?: boolean };

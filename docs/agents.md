@@ -58,7 +58,7 @@ To wait for the owner, poll: `read` `feed` with `limit: 1` and look at `total` b
 
 A write that answers `QUEUED, not recorded yet` was kept for later (the server was away): do not send it again, and read before you rely on it, as with `QUEUED` on the command line.
 
-The lead agent's commands have operations of the same name in words: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setWorkOwed`. They are recorded under your agent name and follow the same rules as the command line. The MCP tools do not move an item to another release (the client refuses `release`; moving items is the owner's), and the owner's work and answers still go through `ask`. What stays on the command line (files, `archive`, `stop-link`, `sync`, ...) is listed in [MCP](mcp.md#what-it-will-not-do).
+The lead agent's commands have operations of the same name in words: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setWorkOwed`. They are recorded under your agent name and follow the same rules as the command line. The MCP client does not send `release` of `editItem` (moving items is the owner's; the server itself would accept it from any agent), and the owner's work and answers still go through `ask`. What stays on the command line (files, `archive`, `stop-link`, `sync`, ...) is listed in [MCP](mcp.md#what-it-will-not-do).
 
 ## Sessions
 

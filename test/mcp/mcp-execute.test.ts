@@ -19,7 +19,7 @@ import { cleanup, startTestServer, TRACK, type TestServer } from '../helpers.ts'
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
-/** The tool list's size budget in tokens (characters / 4), with `execute` registered. mcp-server.md "Size of the tool list". */
+/** The same ceiling with `execute` registered (five tools): about 600 tokens, because every session pays for the list. mcp-server.md "Size of the tool list". */
 const TOOL_LIST_BUDGET_TOKENS = 600;
 /** No refusal or error answer of a probe is longer than this. */
 const SHORT = 600;
