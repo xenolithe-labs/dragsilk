@@ -148,3 +148,43 @@ describe('publish-check', () => {
     expect(isForkPath('docs/private-notes.md')).toBe(false);
   });
 });
+
+describe('publish-check as a pre-push hook: what counts as pushed', () => {
+  const hook = (dir: string, line: string): { rc: number | null; out: string } => {
+    const r = spawnSync('node', [CHECK, '--repo', dir, '--pre-push', 'origin'], { encoding: 'utf8', input: `${line}\n`, env: { PATH: ENV.PATH, HOME: base } });
+    return { rc: r.status, out: r.stdout + r.stderr };
+  };
+  const HOST = { GIT_COMMITTER_NAME: 'Host', GIT_COMMITTER_EMAIL: ['merge', 'host.example.dev'].join('@') }; // a committer the check refuses (composed: the scan would flag the address written whole)
+
+  it('a commit the remote already has on another branch is not checked again; the same commit not yet on the remote is refused', () => {
+    const r = repo();
+    const bare = join(base, `bare${n++}.git`);
+    execFileSync('git', ['init', '-q', '--bare', bare], { env: ENV });
+    r.git('remote', 'add', 'origin', bare);
+    r.git('push', '-q', 'origin', 'main');
+    r.git('switch', '-q', '-c', 'feat');
+    r.put('a.txt', 'a\n');
+    r.commit('feat: a');
+    r.git('push', '-q', 'origin', 'feat');
+    const remoteFeat = r.git('rev-parse', 'HEAD');
+    // the host merges something into main with its own committer
+    r.git('switch', '-q', 'main');
+    r.put('b.txt', 'b\n');
+    r.commit('merged on the host', HOST);
+    const hostCommit = r.git('rev-parse', 'HEAD');
+    r.git('switch', '-q', 'feat');
+    r.git('merge', '-q', '--no-edit', 'main');
+    const tip = r.git('rev-parse', 'HEAD');
+    const line = `refs/heads/feat ${tip} refs/heads/feat ${remoteFeat}`;
+
+    const before = hook(r.dir, line); // main is not on the remote yet: this push would publish the host's commit
+    expect(before.rc, before.out).toBe(1);
+    expect(before.out).toContain(`commit ${hostCommit.slice(0, 12)}`);
+
+    r.git('push', '-q', 'origin', 'main'); // now the remote has it
+    r.git('fetch', '-q', 'origin');
+    const after = hook(r.dir, line);
+    expect(after.rc, after.out).toBe(0);
+    expect(after.out).toContain('clean');
+  });
+});
