@@ -67,7 +67,7 @@ The server has to be running.
   ```
 
   If a server of another data home answers on 4600 it says so and does not use it.
-- **With `DRAGSILK_URL` set,** `dragsilk mcp` does not check. It starts, and a call while nothing answers fails with an error the agent can read (a read always; a write when the call may not be kept, see below): `the tracker did not answer: the tracker at http://127.0.0.1:4999 did not answer (fetch failed). Nothing was recorded and nothing was kept for later (...).`
+- **With `DRAGSILK_URL` set,** `dragsilk mcp` checks that address once, briefly, before it serves, and stops with the same kind of error and exit 1 when nothing answers there (`dragsilk: the tracker is not reachable (nothing answers at http://127.0.0.1:4999). Start it with: pnpm start`), or when the tracker there serves another data folder than yours. Once it serves, a tracker that goes away later does not stop it: a call while nothing answers fails with an error the agent can read (a read always; a write when the call may not be kept, see below): `the tracker did not answer: the tracker at http://127.0.0.1:4999 did not answer (fetch failed). Nothing was recorded and nothing was kept for later (...).`
 
 ### A write while the server is down
 
@@ -94,7 +94,7 @@ The server offers four tools (five with `execute`), kept small on purpose so tha
 | `context` | The bounded read of one record (work item, item, bug, decision, initiative, release, research): its summary and its ranked neighbours as text, never longer than `budget` characters. |
 | `execute` | Only when `mcp_execute_enabled` is `true` (off by default): runs one JavaScript program in a sandbox, where `await tracker.<operation>(args)` calls the operations `search` finds. No network, files, processes or modules; time, memory and output are limited. |
 | `read` | Runs one **read** operation by name, with its arguments. |
-| `write` | Runs one **write** operation by name, with its arguments, and optionally the `agent` name of this call. Each write is recorded with the agent's name and the owner can undo it. |
+| `write` | Runs one **write** operation by name, with its arguments, and optionally the `agent` name of this call. Each write is recorded in the history with the agent's name. The owner reads it and corrects by hand: an agent's write has no undo (only a replaced summary, a removed stub and an automatic release can be undone, by the owner, from `dragsilk doctor`). |
 
 The list costs about 480 tokens, about 600 with `execute`. `search`, `context` and `read` are marked read-only, so a client can let them run without asking, and ask before each `write`. Calls, as the agent sends them:
 
@@ -185,10 +185,11 @@ What has no operation of its own: `dragsilk show <id>` is `context` (the bounded
 
 ## What it will not do
 
-Over MCP an agent can do what the command line lets an agent do, with the same rules: the operations call the same functions of the server, and the server decides who may do what ([who may do what](cli.md#who-may-do-what)). Nothing here makes an agent the owner.
+Over MCP an agent can do what the command line lets an agent do, with the same rules: the operations call the same functions of the server, and the server decides who may do what ([who may do what](cli.md#who-may-do-what)), except for the three arguments below that the client alone refuses. Nothing here makes an agent the owner.
 
 - **Owner-only operations are not offered**, and are refused by name. A refusal reads `answerDecision is not offered over MCP (owner only).` The owner's work (moving items between releases, creating, ordering and closing releases, the order of steps and initiatives, a bug's severity, undo) has no operation at all: ask with `ask`.
 - **`editItem` does not take `release`.** On the command line `dragsilk item <I-id> --release` moves an item; over MCP the argument is refused before anything is sent (`the argument release is not offered to agents`), because moving items between releases is the owner's.
+- **Three denials are the client's, not the server's.** `editItem` with `release`, `editDecision` with `reopen` and `acknowledge` with `all` are refused by the MCP client and by `execute` before anything is sent. The server accepts them from any caller that is not the owner, as it does on the command line, so a caller that posts to the server itself (and not through these tools) is not stopped by them. What the server refuses itself, for every caller, is the owner's work: answering a decision, moving items between releases, closing releases, a bug's severity, undo.
 - **Some commands of the lead agent stay on the command line**: `archive`, `restore`, `work --remove-stub`, `link-merge`, `stop-link` (it closes a link with no undo), `feature-doc`, `research --remove` and `--superseded-by`, `also --remove`, `area`. Over MCP they are refused with `command line only`.
 - **Commands that read this computer stay on the command line**: `bug-file` and `recheck` (they read the repository to check a path), `sync`, `tests import`, `run cause`, `export`, `backup`, `restore-graph`, `snapshot`, `outbox`, `verify` (it checks the evidence files on disk) and `info` (it describes the HTTP API; `search` describes the operations of this server).
 - `execute` is off by default (`mcp_execute_enabled`). A program gets the same operations as `read` and `write`, as the same agent, except `acknowledge`; owner-only operations are refused there too.

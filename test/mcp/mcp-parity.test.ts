@@ -16,11 +16,13 @@ import { sessionFor, withSession } from '../../src/mcp/session.ts';
 import { createMcpServer, QUEUED, type McpOptions } from '../../src/mcp/server.ts';
 import { homeIdOf } from '../../src/env.ts';
 import { Outbox, replay } from '../../src/cli/outbox.ts';
+import { mutationDocument } from '../../src/cli/ops.ts';
+import { runMcp } from '../../src/mcp/command.ts';
 import { Tracker as Cli } from '../../src/cli/tracker.ts';
 import { parseEnv } from '../../src/env.ts';
 import { loadConfig } from '../../src/config.ts';
 import { join } from 'node:path';
-import { cleanup, lines, startTestServer, track, TRACK, type TestServer } from '../helpers.ts';
+import { cleanup, lines, startTestServer, TEST_PORTS, track, TRACK, type TestServer } from '../helpers.ts';
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { importEverything } from '../graph/fixture.ts';
 import { must } from '../graph/kit.ts';
@@ -767,6 +769,29 @@ describe('the MCP server against a real tracker server: parity with the command 
       }
     });
   });
+  describe('the denials of the client, and what the server accepts itself', () => {
+    it('editItem with release is refused by the client before it is sent, and the server accepts it from an agent that posts to it itself (the docs say so)', async () => {
+      const item = (await write(mcp, 'addItem', { title: 'Item to move', release: '0.8.0', summary: 'An item the denial test moves.' })).json.id as string;
+      const viaTools = await write(mcp, 'editItem', { id: item, release: 'backlog' });
+      expect(text(viaTools)).toMatch(/^refused \(REFUSED\): editItem: the argument release is not offered to agents/);
+      expect((await read(mcp, 'listItems', { release: '0.8.0' })).json.rows.map((r: { id: string }) => r.id)).toContain(item);
+      const r = await fetch(`${S.url}/graphql`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-dragsilk': '1' },
+        body: JSON.stringify({ query: mutationDocument('editItem', { id: item, release: 'backlog' }), variables: { id: item, release: 'backlog', caller: { by: 'agent-direct' } } }),
+      });
+      expect(JSON.stringify(await r.json())).toContain('"ok":true');
+    });
+  });
+
+  describe('start-up with DRAGSILK_URL', () => {
+    it('checks the address once and stops, as without it, when nothing answers there (the docs say so); a name that breaks the rule stops it first', async () => {
+      const dead = `http://127.0.0.1:${TEST_PORTS.down}`;
+      await expect(runMcp({ config: S.cfg, url: dead, port: TEST_PORTS.down, homeId: homeIdOf(S.home), by: 'agent-1', session: null })).rejects.toThrow(new RegExp(`^the tracker is not reachable \\(nothing answers at ${dead.replace(/\./g, '\\.')}\\)\\. Start it with: pnpm start$`));
+      await expect(runMcp({ config: S.cfg, url: S.url, port: 4600, homeId: homeIdOf(S.home), by: '\u041Ewner', session: null })).rejects.toThrow(/^--agent: the agent name may use printable ASCII characters only/);
+    });
+  });
+
   describe('I-155: waiting for the owner, without a call that blocks', () => {
     const feedPage = async (c: Client, args: Record<string, unknown> = {}): Promise<{ rows: { n: number; action: string; summary: string; acknowledged: boolean; changed: string[] }[]; total: number; more: boolean }> => (await read(c, 'feed', args)).json;
     let nums: number[] = [];

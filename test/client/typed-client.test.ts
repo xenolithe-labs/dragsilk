@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MUTATION_ARGS, mutationDocument } from '../../src/cli/ops.ts';
 import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../../src/client/agent-ops.ts';
 import { generate, loadSchema, OUT_INDEX, OUT_TS, render, ROOT } from '../../src/client/generate.ts';
+import { CLIENT_CACHE_MAX } from '../../src/client/runtime.ts';
 import { tracker, TrackerFault, TrackerRefused, TrackerUnreachable } from '../../src/client/tracker.gen.ts';
 import { finishWork } from '../../examples/typed-client/finish-work.ts';
 import { cleanup, startTestServer, type TestServer } from '../helpers.ts';
@@ -106,6 +107,17 @@ describe('the runtime', () => {
     expect(() => tracker({ by: 'owner' })).toThrow(/must not start with "owner"/);
     expect(() => tracker({ by: ' ' })).toThrow(/say who is calling/);
     expect(s.sent).toHaveLength(1);
+  });
+
+  it('the per-name clients are kept up to a fixed maximum: the oldest is dropped, the entry\'s own stays, and a dropped name works again', async () => {
+    const s = stub([]);
+    const t = tracker({ by: 'entry-agent', run: 'cache', fetch: s.fetch });
+    const first = t.as('name-0');
+    expect(t.as('name-0')).toBe(first); // cached
+    for (let i = 1; i <= CLIENT_CACHE_MAX + 5; i++) t.as(`name-${i}`);
+    expect(t.as('name-0')).not.toBe(first); // the oldest was dropped (and is made again)
+    expect(t.as('entry-agent')).toBe(t); // the entry's own client is never dropped
+    expect(t.as('name-0').run).toBe(t.run); // a client made again shares the run
   });
 
   it('runs where there is no AbortSignal and no crypto (a sandbox): with a run id it works, without one it says so', async () => {

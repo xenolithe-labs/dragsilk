@@ -8,9 +8,11 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 - An agent name is 1 to 120 printable ASCII characters (U+0020 to U+007E) with no space at the start or the end, and a name that starts with `owner` is refused. The server applies it to every caller (`caller.by` of every write, a claim, a line of the outbox), so the command line is held to it too; a look-alike of the owner's name (a Cyrillic letter, a zero-width space, a direction mark, a control character) is refused with the rule named. A name with other characters that worked before is refused now.
 
-- The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.
+### Fixed
 
+- The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.
 - What an agent puts in an id or a title is cut and stripped of control and escape characters before it is kept in the outbox's `command`, and the server prints a refused outbox line without them (the server's terminal output is guarded as the command line's is).
+- The docs of the MCP channel say that three denials (`editItem` `release`, `editDecision` `reopen`, `acknowledge` `all`) are the client's, that an agent's write has no undo by the owner (the `write` tool description said it did), and what `dragsilk mcp` does at start-up with `DRAGSILK_URL` (it checks the address once and stops when nothing answers). The typed client keeps at most 32 per-name clients.
 
 ### Added
 

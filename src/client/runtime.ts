@@ -81,6 +81,8 @@ export class TrackerFault extends Error {
   }
 }
 
+/** The most clients `as(name)` keeps (one per agent name): the entry's own and the newest ones. */
+export const CLIENT_CACHE_MAX = 32;
 const REFUSALS = new Set(['BAD_INPUT', 'NOT_FOUND', 'REFUSED', 'TOO_LARGE', 'BAD_REQUEST']);
 /**
  * Why `name` is not an agent name, or null: the rule of `--agent` and of the server, from one function (src/lib/names.ts):
@@ -215,6 +217,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     };
   }
   // one client per agent name, all of them one program: the run, the numbering of the writes and the count of the applied writes are shared
+  // at most CLIENT_CACHE_MAX of them: a program or an agent that cycles through names must not grow this process for ever (the oldest is
+  // dropped, and made again when its name comes back: nothing is kept in it that the shared counters do not hold)
   const clients = new Map<string, Record<string, unknown>>();
   function clientFor(by: string): Record<string, unknown> {
     const have = clients.get(by);
@@ -235,6 +239,13 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     };
     for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(by, name, args);
     clients.set(by, api);
+    if (clients.size > CLIENT_CACHE_MAX) {
+      for (const name of clients.keys()) {
+        if (name === entryBy || name === by) continue;
+        clients.delete(name);
+        break;
+      }
+    }
     return api;
   }
   return clientFor(entryBy);
