@@ -29,6 +29,17 @@ Writes (each returns Done):
 - `addDependency({ id, on })` Work `id` depends on work `on` (no cycles).
 - `removeDependency({ id, on })` Take a dependency between two work items away.
 - `renewLease({ id, minutes? })` Extend the lease of a work item you hold.
+- `newWork({ id, title, release?, item?, from?, summary?, context? })` Make a work item: id (the slug), title, summary, and the item it builds (item, or from a bug or an item).
+- `addItem({ title, release, group?, description?, summary?, context? })` Add an item to an open release: title, release (its full id), summary; description and context are optional. Answers the new id (I-...).
+- `editItem({ id, title?, description?, status?, group?, release? })` Change an item: title, description, status (planned | in-progress | done | dropped). Not its release: the owner moves items.
+- `setItemStatus({ id, status })` Set an item's status: planned | in-progress | done | dropped.
+- `setItemInitiative({ id, initiative?, before? })` Put an item in an initiative (P-...), or in none (initiative: null); before = an item of that initiative it goes before.
+- `linkItem({ id, target })` Link an item to a work item (it builds the item), a bug (it covers it) or a decision (it is about it).
+- `unlinkItem({ id, target })` Take the link between an item and a work item, a bug or a decision away.
+- `newInitiative({ title, goal?, items?, project?, summary? })` Make an initiative: title, summary, goal; items are put in at the end. Answers the new id (P-...).
+- `editInitiative({ id, title?, goal?, status? })` Change an initiative: title, goal, status (active | paused | done | dropped).
+- `setInitiativeRepoSlug({ id, slug? })` Map an initiative to the slug of the registry's initiative (slug: null takes the mapping away).
+- `setWorkOwed({ id, reason?, clear? })` Say that all commits of a work item are merged and more is owed on it (reason), or clear it (clear: true).
 
 Reads:
 
@@ -39,6 +50,7 @@ Reads:
 - `history({ id, limit? })` Every change that touched one record, newest first.
 - `turns()` Whose turn it is on every open decision, waiting work item and commented bug.
 - `listWork({ state?, stage?, release?, limit? })` The work items, by id: stage, state, release and the item each builds. Filters state, stage, release.
+- `listReady({ limit? })` The work that can start now (dragsilk ready): queued or running, before merged, held by nobody, every dependency finished.
 - `listQueue({ limit? })` The queue the owner keeps: what to start next, lowest place first (items and bugs).
 - `listItems({ release?, initiative?, limit? })` The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none).
 - `listReleases({ limit? })` Releases and shelves in the roadmap order: kind, status, item counts, bugs that hold it, work.

@@ -3,7 +3,7 @@
 // when present): no node: imports, no process, no files, so the same code can later run in the sandbox of I-135 and
 // behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
-import { AGENT_MUTATIONS, AGENT_READS, type ReadEntry } from './agent-ops.ts';
+import { AGENT_MUTATIONS, AGENT_READS, DENIED_ARGS, type ReadEntry } from './agent-ops.ts';
 import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
 
 export interface ClientOptions {
@@ -108,6 +108,9 @@ export function bind(o: ClientOptions): Record<string, unknown> {
 
   async function write(name: string, args: Record<string, unknown> | undefined): Promise<DoneOut> {
     const variables = defined(args);
+    for (const [k, why] of Object.entries(DENIED_ARGS[name] ?? {})) {
+      if (Object.hasOwn(variables, k)) throw new TrackerRefused('REFUSED', `${name}: the argument ${k} is not offered to agents (${why})`, applied);
+    }
     const doc = mutationDocument(name, variables); // throws for an argument the mutation does not have
     n += 1;
     const r = await post(doc, { ...variables, caller: { by, clientKey: `${run}/${n}` } });

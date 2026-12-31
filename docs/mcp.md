@@ -80,7 +80,7 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 
 ### The operations
 
-36 operations: 16 reads and 20 writes, in groups. The names are the ones `search` prints.
+48 operations: 17 reads and 31 writes, in groups. The names are the ones `search` prints.
 
 | Operation | Kind | What it is for |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `history` | read | Every change that touched one record, newest first. |
 | `turns` | read | Whose turn it is on every open decision, waiting work item and commented bug. |
 | `link` | read | The stable link of a record in the page (`#/work/login-page`). |
-| `listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures` | read | The lists of the command line: see [lists](#lists). |
+| `listWork`, `listReady`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures` | read | The lists of the command line: see [lists](#lists). |
 | `doctor` | read | What `dragsilk doctor` lists. |
 | `claimWork` | write | Take a work item: the same as `dragsilk claim`. |
 | `renewLease` | write | Extend your lease. |
@@ -109,6 +109,13 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `setSummary` | write | Set a record's one-line summary or context. |
 | `addExtractedFact`, `dismissExtractedFact` | write | Record, or dismiss, a fact your model extracted from a record's text. |
 | `addDependency`, `removeDependency` | write | Say a work item waits for another, or no longer does. |
+| `newWork` | write | Make a work item that builds an item: `dragsilk new work`. |
+| `addItem` | write | Add an item to an open release: `dragsilk new item`. Answers the new `I-` id. |
+| `editItem`, `setItemStatus` | write | Change an item's title, description or status: `dragsilk item <I-id>`. Not its release. |
+| `setItemInitiative` | write | Put an item in an initiative, or in none (`initiative: null`): `dragsilk item <I-id> --initiative`. |
+| `linkItem`, `unlinkItem` | write | Link an item to a work item, a bug or a decision, or take the link away: `dragsilk link`, `dragsilk unlink`. |
+| `newInitiative`, `editInitiative`, `setInitiativeRepoSlug` | write | `dragsilk new initiative`, `dragsilk initiative <P-id>`. |
+| `setWorkOwed` | write | `dragsilk more-owed`: more is owed on a work item whose commits are merged (or `clear: true`). |
 
 ### Lists
 
@@ -130,9 +137,14 @@ What has no operation of its own: `dragsilk show <id>` is `context` (the bounded
 
 ## What it will not do
 
-- **Owner-only and lead-agent operations are not offered**, and are refused by name. A refusal reads `answerDecision is not offered over MCP (owner only).` The full list is in the [command reference](cli.md#who-may-do-what).
+Over MCP an agent can do what the command line lets an agent do, with the same rules: the operations call the same functions of the server, and the server decides who may do what ([who may do what](cli.md#who-may-do-what)). Nothing here makes an agent the owner.
+
+- **Owner-only operations are not offered**, and are refused by name. A refusal reads `answerDecision is not offered over MCP (owner only).` The owner's work (moving items between releases, creating, ordering and closing releases, the order of steps and initiatives, a bug's severity, undo) has no operation at all: ask with `ask`.
+- **`editItem` does not take `release`.** On the command line `dragsilk item <I-id> --release` moves an item; over MCP the argument is refused before anything is sent (`the argument release is not offered to agents`), because moving items between releases is the owner's.
+- **Some commands of the lead agent stay on the command line**: `archive`, `restore`, `work --remove-stub`, `link-merge`, `stop-link` (it closes a link with no undo), `feature-doc`, `research --remove` and `--superseded-by`, `also --remove`, `area`. Over MCP they are refused with `command line only`.
+- **Commands that read this computer stay on the command line**: `bug-file` and `recheck` (they read the repository to check a path), `sync`, `tests import`, `run cause`, `export`, `backup`, `restore-graph`, `snapshot`, `outbox`, `verify` (it checks the evidence files on disk) and `info` (it describes the HTTP API; `search` describes the operations of this server).
 - `execute` is off by default (`mcp_execute_enabled`). A program gets the same operations as `read` and `write`, as the same agent; owner-only operations are refused there too.
-- There is no file upload: `dragsilk evidence` copies a file from the computer's disk, and MCP has no equivalent. An agent attaches a file with the command line first and links it with `linkEvidence`.
+- There is no file upload: `dragsilk evidence` and `option-picture` copy a file from the computer's disk, and MCP has no equivalent. The command line copies any plain file (not a link, not under a `.secrets` folder); an agent that reads text it did not write could be led to attach a file it should not, and the page serves the evidence folder. An agent attaches a file with the command line first and links it with `linkEvidence`.
 - There is no outbox: when the server is down, a write fails and nothing is kept for later.
 
 ## Settings

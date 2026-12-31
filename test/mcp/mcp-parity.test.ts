@@ -86,7 +86,7 @@ describe('the MCP server against a real tracker server: parity with the command 
   let S: TestServer;
   let mcp: Client;
   let exec: Client;
-  const session = (extra: Partial<McpOptions> = {}): McpOptions => ({ client: tracker({ by: 'agent-7', url: S.url, run: 'parity', listDefault: 3, listMax: 4 }), ...extra });
+  const session = (run: string, extra: Partial<McpOptions> = {}): McpOptions => ({ client: tracker({ by: 'agent-7', url: S.url, run, listDefault: 3, listMax: 4 }), ...extra });
   const read = async (c: Client, op: string, args: Record<string, unknown> = {}): Promise<Text & { json: any }> => {
     const r = (await c.callTool({ name: 'read', arguments: { op, args } })) as Text;
     return Object.assign(r, { json: r.isError ? null : json(r) });
@@ -99,8 +99,8 @@ describe('the MCP server against a real tracker server: parity with the command 
     await must(g, 'ask', { title: 'Open question', options: [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }], recommendation: 'a', about: ['slice8'] }, 'designer');
     await must(g, 'queueAdd', { id: 'I-002' });
     S = await startTestServer();
-    mcp = await connect(session());
-    exec = await connect(session({ runner: programRunner({ mcp_execute_enabled: true }) }));
+    mcp = await connect(session('parity'));
+    exec = await connect(session('parity-exec', { runner: programRunner({ mcp_execute_enabled: true }) }));
   }, 120_000);
   afterAll(async () => {
     await mcp?.close();
@@ -198,13 +198,21 @@ describe('the MCP server against a real tracker server: parity with the command 
 
     it('owner-only operations stay refused through write and through execute, and nothing changes', async () => {
       const before = (await read(mcp, 'listDecisions', { status: 'open' })).json;
-      for (const op of ['answerDecision', 'confirmExtractedFact', 'setBugSeverity', 'closeRelease', 'moveItems']) {
+      const refusals: Record<string, RegExp> = {
+        answerDecision: /^answerDecision is not offered over MCP \(owner only\)\.$/,
+        confirmExtractedFact: /^confirmExtractedFact is not offered over MCP \(owner only\)\.$/,
+        setBugSeverity: /^setBugSeverity is not a tracker write operation offered here/,
+        closeRelease: /^closeRelease is not a tracker write operation offered here/,
+        moveItems: /^moveItems is not a tracker write operation offered here/,
+        addRelease: /^addRelease is not a tracker write operation offered here/,
+      };
+      for (const [op, expected] of Object.entries(refusals)) {
         const w = (await mcp.callTool({ name: 'write', arguments: { op, args: { id: 'W141', answer: 'a', severity: 'minor' } } })) as Text;
         expect(w.isError, op).toBe(true);
-        expect(text(w), op).toMatch(new RegExp(`^${op} is not (offered over MCP \\(|a tracker write operation offered here)`));
-        const p = (await exec.callTool({ name: 'execute', arguments: { code: `return await tracker.${op}({ id: 'W141', answer: 'a' });` } })) as Text;
-        expect(p.isError, op).toBe(true);
-        expect(text(p), op).toMatch(/TypeError|not a function|is not offered/);
+        expect(text(w), op).toMatch(expected);
+        const p = (await exec.callTool({ name: 'execute', arguments: { code: `try { await call('${op}', { id: 'W141', answer: 'a' }); return 'applied'; } catch (e) { return [e.code, e.message]; }` } })) as Text;
+        expect(text(p), op).toMatch(/^returned: \["(REFUSED|NOT_FOUND)","/);
+        expect(text(p), op).toContain('[0 write(s) applied]');
       }
       expect((await read(mcp, 'listDecisions', { status: 'open' })).json).toEqual(before);
     });
@@ -225,6 +233,106 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect((await read(c, 'listWork')).json.rows.map((w: { id: string }) => w.id)).toEqual(['slice8']);
         expect((await read(c, 'listQueue')).json.rows.map((w: { id: string }) => w.id)).toEqual(['I-001', 'BUG-20261203-a', 'I-002']);
         expect((await read(c, 'listBugs', { open: true, limit: 1 })).json).toMatchObject({ total: 2, more: true });
+      } finally {
+        await c.close();
+      }
+    });
+  });
+  const write = async (c: Client, op: string, args: Record<string, unknown> = {}): Promise<Text & { json: any }> => {
+    const r = (await c.callTool({ name: 'write', arguments: { op, args } })) as Text;
+    return Object.assign(r, { json: r.isError ? null : json(r) });
+  };
+  const history = async (id: string): Promise<{ by: string; action: string; clientKey: string | null }[]> =>
+    ((await read(mcp, 'history', { id, limit: 50 })).json as { by: string; action: string; clientKey: string | null }[]);
+
+  describe('I-152: the writes of the lead agent', () => {
+    let initiative = '';
+    let item = '';
+
+    it('makes an initiative, an item in it and a work item that builds the item, all as the agent of this session', async () => {
+      const p = await write(mcp, 'newInitiative', { title: 'Parity over MCP', summary: 'The initiative the parity test makes.', goal: 'Show the lead agent writes' });
+      expect(p.isError).toBeFalsy();
+      initiative = p.json.id;
+      expect(initiative).toMatch(/^P-\d{3,}$/);
+      const i = await write(mcp, 'addItem', { title: 'Item over MCP', release: '0.8.0', summary: 'The item the parity test adds.', description: 'Why: the lead agent needs it.' });
+      item = i.json.id;
+      expect(item).toMatch(/^I-\d{3,}$/);
+      expect((await write(mcp, 'setItemInitiative', { id: item, initiative })).isError).toBeFalsy();
+      const w = await write(mcp, 'newWork', { id: 'parity-work', title: 'Work over MCP', summary: 'The work the parity test makes.', item });
+      expect(w.isError).toBeFalsy();
+      expect((await read(mcp, 'listItems', { initiative })).json.rows).toEqual([{ id: item, title: 'Item over MCP', status: 'planned', release: '0.8.0', initiative }]);
+      expect((await read(mcp, 'listWork', { release: '0.8.0' })).json.rows).toContainEqual(expect.objectContaining({ id: 'parity-work', stage: 'brief', item }));
+      expect((await read(mcp, 'listReady')).json.rows.map((r: { id: string }) => r.id)).toContain('parity-work');
+      for (const id of [initiative, item, 'parity-work']) expect((await history(id)).every((c) => c.by === 'agent-7'), id).toBe(true);
+    });
+
+    it('changes the item, its status and the initiative; the same words and the same refusals as the command line', async () => {
+      expect((await write(mcp, 'editItem', { id: item, title: 'Item over MCP, renamed', status: 'in-progress' })).isError).toBeFalsy();
+      expect((await write(mcp, 'setItemStatus', { id: item, status: 'done' })).isError).toBeFalsy();
+      const bad = await write(mcp, 'setItemStatus', { id: item, status: 'finished' });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toMatch(/^refused \(BAD_INPUT\): .*status.*Nothing was recorded\.$/);
+      expect((await read(mcp, 'listItems', { initiative })).json.rows[0]).toMatchObject({ title: 'Item over MCP, renamed', status: 'done' });
+      expect((await write(mcp, 'editInitiative', { id: initiative, status: 'paused', goal: 'Paused for now' })).isError).toBeFalsy();
+      expect((await read(mcp, 'listInitiatives', { status: 'paused' })).json.rows).toEqual([expect.objectContaining({ id: initiative, status: 'paused', items: 1, done: 1 })]);
+      expect((await write(mcp, 'setItemInitiative', { id: item, initiative: null })).isError).toBeFalsy();
+      expect((await read(mcp, 'listItems', { initiative: 'none' })).json.rows.map((r: { id: string }) => r.id)).toContain(item);
+    });
+
+    it('links an item to a bug and takes the link away; says that more is owed on a work item and clears it', async () => {
+      expect((await write(mcp, 'linkItem', { id: item, target: 'BUG-20261203-a' })).isError).toBeFalsy();
+      expect((await write(mcp, 'unlinkItem', { id: item, target: 'BUG-20261203-a' })).isError).toBeFalsy();
+      // the server's own rules: a work item no commit names has nothing merged to be owed more on; clearing what is not there is a plain answer
+      const owed = await write(mcp, 'setWorkOwed', { id: 'parity-work', reason: 'the second part is still owed' });
+      expect(text(owed)).toMatch(/^refused \(REFUSED\): no commit names parity-work/);
+      const clear = await write(mcp, 'setWorkOwed', { id: 'parity-work', clear: true });
+      expect(clear.json.message).toBe('parity-work has no "more is owed" note');
+      const actions = (await history(item)).map((c) => c.action);
+      expect(actions).toEqual(expect.arrayContaining(['item.add', 'item.edit']));
+    });
+
+    it('does not move an item to another release: the argument is refused before anything is sent, through write and through execute', async () => {
+      const r = await write(mcp, 'editItem', { id: item, release: 'backlog' });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/^refused \(REFUSED\): editItem: the argument release is not offered to agents \(moving an item to another release is the owner's/);
+      const p = text(await exec.callTool({ name: 'execute', arguments: { code: `try { await tracker.editItem({ id: '${item}', release: 'backlog' }); return 'applied'; } catch (e) { return [e.code, e.message.slice(0, 60)]; }` } }));
+      expect(p).toContain('"REFUSED"');
+      expect(p).toContain('[0 write(s) applied]');
+      expect((await read(mcp, 'listItems', { release: '0.8.0' })).json.rows.map((x: { id: string }) => x.id)).toContain(item);
+    });
+
+    it('what the command line does not let an agent do stays refused: a decision answer, a release, a severity, the lead agent\'s archive', async () => {
+      for (const op of ['archive', 'restore', 'removeStub', 'stopLink', 'addEvidence', 'linkBugFile']) {
+        const r = await write(mcp, op, { id: item });
+        expect(r.isError, op).toBe(true);
+        expect(text(r), op).toMatch(new RegExp(`^${op} is not offered over MCP \\(`));
+      }
+    });
+
+    it('a program makes the same writes, as the same agent, and counts them', async () => {
+      const r = text(await exec.callTool({ name: 'execute', arguments: { code: `const a = await tracker.addItem({ title: 'From a program', release: 'backlog', summary: 'An item a program adds.' }); await tracker.setItemStatus({ id: a.id, status: 'dropped' }); return a.id;` } }));
+      expect(r).toMatch(/^returned: "I-\d+"\n\[2 write\(s\) applied\]$/);
+    });
+  });
+
+  describe('I-152: one test through a real `dragsilk mcp` process', () => {
+    it('adds an item and sets its status over stdio, and the list shows it', async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'agent-10'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: S.url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: S.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        const a = await write(c, 'addItem', { title: 'Item over stdio', release: 'backlog', summary: 'An item made by a real process.' });
+        expect(a.isError).toBeFalsy();
+        expect((await write(c, 'setItemStatus', { id: a.json.id, status: 'in-progress' })).isError).toBeFalsy();
+        expect((await read(c, 'listItems', { release: 'backlog' })).json.rows).toContainEqual({ id: a.json.id, title: 'Item over stdio', status: 'in-progress', release: 'backlog', initiative: null });
+        expect((await history(a.json.id)).map((h) => h.by)).toEqual(['agent-10', 'agent-10']);
+        const refused = await write(c, 'editItem', { id: a.json.id, release: '0.8.0' });
+        expect(text(refused)).toMatch(/^refused \(REFUSED\): editItem: the argument release/);
       } finally {
         await c.close();
       }

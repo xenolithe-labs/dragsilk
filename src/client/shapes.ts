@@ -70,6 +70,11 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
       .filter((w) => (state === undefined || w.state === state) && (stage === undefined || w.stage === stage) && (release === undefined || inRelease(w.release, release)))
       .sort(byId);
   },
+  ready(data) {
+    return list(data)
+      .map((w) => ({ id: w['id'], title: w['title'], stage: w['stage'], state: w['state'], release: (w['release'] as string | null) ?? null, item: (w['item'] as string | null) ?? null, dependsOn: (w['dependsOn'] as string[] | undefined) ?? [], unblocks: w['unblocks'] }))
+      .sort(byId);
+  },
   queue(data) {
     const conn = (list(data)[0]?.['entriesConnection'] ?? {}) as Rec;
     return list(conn['edges']).map((e, i) => ({ place: i + 1, id: (e['node'] as Rec)['id'], title: (e['node'] as Rec)['title'] }));

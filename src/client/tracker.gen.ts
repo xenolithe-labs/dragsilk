@@ -9,6 +9,7 @@ export { TrackerFault, TrackerRefused, TrackerUnreachable, type ClientOptions } 
 export interface Done { ok: boolean; id: string | null; message: string | null; change: { id: string; n: number; ownerN: number | null; summary: string } | null }
 export interface OptionInput { key: string; text: string }
 export interface Page<R> { rows: R[]; total: number; more: boolean }
+export type InitiativeStatus = 'active' | 'paused' | 'done' | 'dropped';
 export type WaitingOn = 'owner' | 'agent' | 'machine';
 export type WorkState = 'running' | 'waiting' | 'blocked' | 'paused' | 'queued' | 'done' | 'dropped';
 
@@ -57,6 +58,28 @@ export interface Tracker {
   removeDependency(a: { id: string; on: string }): Promise<Done>;
   /** Extend the lease of a work item you hold. */
   renewLease(a: { id: string; minutes?: number }): Promise<Done>;
+  /** Make a work item: id (the slug), title, summary, and the item it builds (item, or from a bug or an item). */
+  newWork(a: { id: string; title: string; release?: string; item?: string; from?: string; summary?: string; context?: string }): Promise<Done>;
+  /** Add an item to an open release: title, release (its full id), summary; description and context are optional. Answers the new id (I-...). */
+  addItem(a: { title: string; release: string; group?: string; description?: string; summary?: string; context?: string }): Promise<Done>;
+  /** Change an item: title, description, status (planned | in-progress | done | dropped). Not its release: the owner moves items. */
+  editItem(a: { id: string; title?: string; description?: string; status?: string; group?: string; release?: string }): Promise<Done>;
+  /** Set an item's status: planned | in-progress | done | dropped. */
+  setItemStatus(a: { id: string; status: string }): Promise<Done>;
+  /** Put an item in an initiative (P-...), or in none (initiative: null); before = an item of that initiative it goes before. */
+  setItemInitiative(a: { id: string; initiative?: string; before?: string }): Promise<Done>;
+  /** Link an item to a work item (it builds the item), a bug (it covers it) or a decision (it is about it). */
+  linkItem(a: { id: string; target: string }): Promise<Done>;
+  /** Take the link between an item and a work item, a bug or a decision away. */
+  unlinkItem(a: { id: string; target: string }): Promise<Done>;
+  /** Make an initiative: title, summary, goal; items are put in at the end. Answers the new id (P-...). */
+  newInitiative(a: { title: string; goal?: string; items?: string[]; project?: string; summary?: string }): Promise<Done>;
+  /** Change an initiative: title, goal, status (active | paused | done | dropped). */
+  editInitiative(a: { id: string; title?: string; goal?: string; status?: InitiativeStatus }): Promise<Done>;
+  /** Map an initiative to the slug of the registry's initiative (slug: null takes the mapping away). */
+  setInitiativeRepoSlug(a: { id: string; slug?: string }): Promise<Done>;
+  /** Say that all commits of a work item are merged and more is owed on it (reason), or clear it (clear: true). */
+  setWorkOwed(a: { id: string; reason?: string; clear?: boolean }): Promise<Done>;
   /** Context before work about any record: one ranked text of at most budget characters (default and ceiling are settings). */
   context(a: { id: string; budget?: number }): Promise<{ id: string; kind: string; budget: number; chars: number; text: string; cut: number; firstCut: string | null; lines: { id: string; kind: string; tier: number; status: string | null }[] }>;
   /** Records whose id or title holds every word of q; live ones first. */
@@ -71,6 +94,8 @@ export interface Tracker {
   turns(): Promise<{ asOf: string; rows: { id: string; kind: string; who: string; cause: string; since: string | null }[] }>;
   /** The work items, by id: stage, state, release and the item each builds. Filters state, stage, release. */
   listWork(a?: { state?: string; stage?: string; release?: string; limit?: number }): Promise<Page<{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }>>;
+  /** The work that can start now (dragsilk ready): queued or running, before merged, held by nobody, every dependency finished. */
+  listReady(a?: { limit?: number }): Promise<Page<{ id: string; title: string; stage: string; state: string; release: string | null; item: string | null; dependsOn: string[]; unblocks: number }>>;
   /** The queue the owner keeps: what to start next, lowest place first (items and bugs). */
   listQueue(a?: { limit?: number }): Promise<Page<{ place: number; id: string; title: string }>>;
   /** The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none). */
