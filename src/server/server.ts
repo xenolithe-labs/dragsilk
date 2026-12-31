@@ -1,5 +1,7 @@
 // The local server: node:http on 127.0.0.1 (first free port from config.port up to 4610) and, with network access on,
-// also on 0.0.0.0 at that one port for the home network. Network rules and pairing: network.ts, pairing.ts, DESIGN.md.
+// a second, restricted listener at that one port for the home network: on 0.0.0.0 on macOS, on each private IPv4 address of
+// this computer elsewhere (Linux refuses 0.0.0.0 beside 127.0.0.1 on one port), followed as the addresses change.
+// Network rules and pairing: network.ts, pairing.ts, DESIGN.md.
 //   POST /graphql          the API (graphql/schema.graphql); GET /graphql answers where the schema is
 //   POST /api/evidence     upload: the file goes to data/evidence/files, then the addEvidence mutation records it
 //   GET  /api/events       server-sent "changed" whenever a mutation has committed
@@ -37,7 +39,7 @@ import type { GqlContext } from '../graph/resolvers.ts';
 import { MAX_EVIDENCE_BYTES } from '../lib/evidence-source.ts';
 import { documentTooBig } from './limits.ts';
 import { Cap, evidenceHeaders, kindOfFile, plainName, safeName, send, serveFile } from './files.ts';
-import { Lan, classifyPeer, normalizeIp, parseCidr, type PeerKind } from './network.ts';
+import { Lan, classifyPeer, normalizeIp, parseCidr, privateIpv4Addresses, subnetOf, type PeerKind } from './network.ts';
 import { networkStartupText, networkWanted } from './startup.ts';
 import { COOKIE_MAX_AGE_S, COOKIE_NAME, Pairing, type Device, type PairingOptions } from './pairing.ts';
 import { notPairedPage, pairedPage, type PairState } from './pairpage.ts';
@@ -102,6 +104,18 @@ export interface ServerOptions {
   lan?: Lan;
   /** Test hook: say who the peer is, whatever the socket says (to play a phone over a loopback connection, or a public address). */
   peerOverride?: (remote: string, local: string) => { remote: string; local: string };
+  /**
+   * Test hook: where the network listener listens. `wildcard`: one listener on 0.0.0.0 (the default on macOS, which allows it beside
+   * 127.0.0.1 on one port). `each-address`: one listener per private IPv4 address of this computer, re-read every few seconds (the
+   * default elsewhere: Linux answers EADDRINUSE to 0.0.0.0 beside 127.0.0.1). A test sets it to run the other platform's way.
+   */
+  networkBind?: 'wildcard' | 'each-address';
+  /** Test hook: the addresses `each-address` listens on (default: privateIpv4Addresses() of network.ts, the real interfaces). It may answer later (a promise). */
+  bindAddresses?: () => string[] | Promise<string[]>;
+  /** Test hook: how often `each-address` re-reads the addresses (default 3000 ms). */
+  networkRefreshMs?: number;
+  /** Test hook: told when a switch of the network listener is put in the queue (before it runs). */
+  networkQueued?: (what: 'on' | 'off') => void;
 }
 
 export interface Running {
@@ -117,8 +131,10 @@ export interface Running {
   /** The home networks now (CIDR), and the ones adopted at this start (first start with an empty list). */
   homeNetworks: () => string[];
   adopted: string[];
-  /** The listener for the network, or null (the tests look at its limits). */
-  lanServer: () => Server | null;
+  /** The listeners for the network now, one per address listened on (none with the network off); the tests look at their limits. */
+  lanServers: () => Server[];
+  /** Listen on the addresses this computer has now and stop on the ones it lost (the server does it by itself every few seconds; tests call it). */
+  refreshNetwork: () => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -305,7 +321,7 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
   let homeNets = (opts.homeNetworks ?? opts.config.home_networks ?? []).slice();
   lan.setHome(homeNets);
   const adopted: string[] = [];
-  let networkOn = false; // is the 0.0.0.0 listener open
+  let networkOn = false; // is the network listener open
   let networkSaved = opts.configPath ? true : false;
   const pairing = new Pairing({
     ...(opts.pairing ?? {}),
@@ -407,11 +423,32 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
     const a = { remote: normalizeIp(sock.remoteAddress), local: normalizeIp(sock.localAddress) };
     return opts.peerOverride ? opts.peerOverride(a.remote, a.local) : a;
   };
-  /** loopback / lan / refused. A device is served only through an address of this computer that is on a home network. */
+  /**
+   * loopback / lan / refused. A device is served only when both ends are on a home network: the address of this computer it dialled,
+   * and its own. (Linux takes a packet for any local address on any interface: a device on another network that routes to a home
+   * address of this computer is still not on the home network.)
+   */
   const peerKindOf = (a: { remote: string; local: string }): PeerKind => {
     const k = classifyPeer(a.remote, a.local);
-    return k === 'lan' && !lan.isHome(a.local) ? 'refused' : k;
+    if (k !== 'lan' || (lan.isHome(a.local) && lan.isHome(a.remote))) return k;
+    if (networkOn) noteRefused(a);
+    return 'refused';
   };
+  /**
+   * The last private peer refused because a home network check failed, by NETWORK (the subnet of this computer's interface it is on, else
+   * its /24), never a list of addresses: the owner sees it in the network status and once per network on stderr. The self-check cannot
+   * show it: it dials from this computer's own home address.
+   */
+  let lastRefused: { network: string; at: string; reason: string; hint: string } | null = null;
+  const reportedRefused = new Set<string>();
+  function noteRefused(a: { remote: string; local: string }): void {
+    const network = lan.subnetFor(a.remote) ?? subnetOf(a.remote, 24) ?? a.remote;
+    const reason = lan.isHome(a.local) ? 'its network is not a home network' : 'the address of this computer it dialled is not on a home network';
+    lastRefused = { network, at: new Date().toISOString(), reason, hint: 'add this network to home_networks if it is yours' };
+    if (reportedRefused.has(network) || reportedRefused.size >= 32) return;
+    reportedRefused.add(network);
+    process.stderr.write(`tracker: a device on ${network} was refused: ${reason}. Add this network to home_networks if it is yours.\n`);
+  }
   /** The names an Origin may carry besides the loopback ones: only with the network on. */
   const extraOrigins = (): string[] => (networkOn ? lan.originHosts(port) : []);
   const fromPage = (req: IncomingMessage): boolean => isFromPage(req.headers, port, extraOrigins(), ownerToken);
@@ -444,6 +481,8 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       addresses,
       selfCheck: lastSelfCheck,
       lastNetworkRequestAt,
+      /** The last device refused by the home network rules (its network, when, why), or null. */
+      lastRefused,
     };
   }
 
@@ -547,12 +586,12 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       const b = await json();
       if (typeof b['on'] !== 'boolean') throw new Refusal('"on" must be true or false', 400, 'BAD_INPUT');
       if (opts.networkLocked) throw new Refusal('DRAGSILK_NETWORK is set where the tracker was started, so this switch cannot change it. Unset it and restart the tracker.', 409, 'REFUSED');
-      if (b['on'] && !networkOn) {
-        const fresh = adoptHome();
+      // Decided in the queue (openNetwork, closeNetwork), not here: an "off" that arrives while an "on" is still binding ends off.
+      if (b['on']) {
+        const fresh = !networkOn && adoptHome();
         await openNetwork();
         if (fresh) saveSettings({ home_networks: homeNets });
-      }
-      if (!b['on'] && networkOn) await closeNetwork();
+      } else await closeNetwork();
       networkSaved = saveSettings({ network_access: b['on'] });
       return send(res, 200, networkStatus());
     }
@@ -568,12 +607,16 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
       if (remove) homeNets = homeNets.filter((c) => c !== remove);
       lan.setHome(homeNets);
       networkSaved = saveSettings({ home_networks: homeNets });
-      return send(res, 200, networkStatus());
+      // a virtual bridge's network named (or removed) here is listened on (or not) now; a failure is told in the answer, the list is saved
+      const listenerProblem = await tryRefresh();
+      return send(res, 200, { ...networkStatus(), ...(listenerProblem ? { listenerProblem } : {}) });
     }
     if (path === '/api/network/check' && method === 'POST') {
       own();
+      // an address this computer got in the last seconds is listened on before it is dialled; a failure is told, the check still runs
+      const listenerProblem = networkOn ? await tryRefresh() : null;
       await selfCheck();
-      return send(res, 200, networkStatus());
+      return send(res, 200, { ...networkStatus(), ...(listenerProblem ? { listenerProblem } : {}) });
     }
     if (path === '/api/pairing/offer' && method === 'GET') return send(res, 200, pairing.offerStatus());
     if (path === '/api/pairing/offer' && method === 'POST') {
@@ -787,22 +830,34 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
     srv.requestTimeout = opts.requestTimeoutMs ?? 120_000;
     if (network) {
       // the listener for other devices: few connections, and a slow one does not hold a place for long
-      srv.maxConnections = LAN_MAX_CONNECTIONS;
+      srv.maxConnections = LAN_MAX_CONNECTIONS; // per listener; the real cap is the shared lanConnections count below
       srv.headersTimeout = Math.min(srv.headersTimeout, opts.lanHeadersTimeoutMs ?? 5_000);
     }
     // a peer that is not this computer or a private address is dropped before it can send a byte
     srv.on('connection', (sock) => {
       const a = addressesOf(sock);
-      if (peerKindOf(a) === 'refused') sock.destroy();
+      const kind = peerKindOf(a);
+      // The network listener never serves the computer's own: a connection that came in on it is a device's or nothing, whatever
+      // its addresses say (on macOS 0.0.0.0 also takes a loopback alias such as 127.0.0.2; elsewhere it holds no loopback address).
+      if (kind === 'refused' || (network && kind === 'loopback')) return void sock.destroy();
+      if (network) {
+        // one cap for every network listener together (there is one per address on every platform but macOS)
+        if (lanConnections >= LAN_MAX_CONNECTIONS) return void sock.destroy();
+        lanConnections++;
+        sock.once('close', () => void lanConnections--);
+      }
     });
     return srv;
   };
-  const listen = (srv: Server, p: number, host: string): Promise<'ok' | 'in-use'> =>
+  /** in-use: another socket holds the port there. gone: the address is not this computer's any more (it changed network meanwhile). */
+  const listen = (srv: Server, p: number, host: string): Promise<'ok' | 'in-use' | 'gone'> =>
     new Promise((done, fail) => {
-      const onError = (e: NodeJS.ErrnoException): void => (e.code === 'EADDRINUSE' ? done('in-use') : fail(e));
+      const onError = (e: NodeJS.ErrnoException): void => (e.code === 'EADDRINUSE' ? done('in-use') : e.code === 'EADDRNOTAVAIL' ? done('gone') : fail(e));
       srv.once('error', onError);
       srv.listen(p, host, () => {
         srv.off('error', onError);
+        // an error after the start (accept failing with EMFILE when no file descriptor is left) is one line, not a crash
+        srv.on('error', (e: NodeJS.ErrnoException) => process.stderr.write(`tracker: the listener on ${host}:${p} reported ${e.code ?? e.message}; it keeps listening\n`));
         done('ok');
       });
     });
@@ -813,21 +868,109 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
     });
   const portTaken = (p: number): Error => new Error(`Port ${p} is already in use by another program, so the tracker cannot listen there with network access on (it keeps the same address so a paired phone still finds it). Stop that program, or start the tracker with DRAGSILK_NETWORK=0: it then takes the next free port.`);
 
+  /** The open connections of every network listener together (the cap is LAN_MAX_CONNECTIONS for all of them). */
+  let lanConnections = 0;
   const server = makeServer();
-  let lanServer: Server | null = null;
-  /** Listen on every address of this computer as well (IPv4). Requests are still refused unless the peer and the address dialled are private (see network.ts). */
-  async function openNetwork(): Promise<void> {
-    const s = makeServer(true);
-    if ((await listen(s, port, '0.0.0.0')) === 'in-use') throw new Refusal(portTaken(port).message, 409, 'REFUSED');
-    lanServer = s;
-    networkOn = true;
+  // ---- the network listener ----
+  // macOS lets 0.0.0.0 and 127.0.0.1 share a port, Linux does not (EADDRINUSE): there the network listener is one listener per private
+  // IPv4 address, and the list is re-read every few seconds while the network is on. Either way the computer's own listener stays
+  // alone on 127.0.0.1 and the port is the same (a paired phone remembers the address).
+  const bindMode = opts.networkBind ?? (process.platform === 'darwin' ? 'wildcard' : 'each-address');
+  // a virtual bridge or tunnel is listened on only when the owner named its network in home_networks (network.ts isVirtualInterface)
+  const bindHosts = async (): Promise<string[]> => (bindMode === 'wildcard' ? ['0.0.0.0'] : opts.bindAddresses ? await opts.bindAddresses() : privateIpv4Addresses(undefined, (a) => lan.isHome(a)));
+  const NETWORK_REFRESH_MS = opts.networkRefreshMs ?? 3000;
+  /** host -> its listener; empty while the network is off. */
+  const lanServers = new Map<string, Server>();
+  const reportedInUse = new Set<string>();
+  let netTimer: NodeJS.Timeout | null = null;
+  // one change of the listeners at a time: the switch, the timer and the self-check never bind or close side by side
+  let netQueue: Promise<unknown> = Promise.resolve();
+  const serially = <T>(f: () => Promise<T>): Promise<T> => {
+    const p = netQueue.then(f);
+    netQueue = p.catch(() => undefined);
+    return p;
+  };
+  /**
+   * Listen where the network listener should listen now (nowhere when `on` is false) and stop where it should not.
+   * strict (turning it on): a port another program holds on one of the addresses is a Refusal, as before. Otherwise one line on
+   * stderr per address, and it is tried again at the next refresh. An address that left meanwhile (EADDRNOTAVAIL) is skipped.
+   */
+  async function syncNetwork(on: boolean, strict: boolean): Promise<void> {
+    const want = new Set(on ? await bindHosts() : []);
+    for (const [host, s] of [...lanServers]) {
+      if (want.has(host)) continue;
+      lanServers.delete(host);
+      await stopListening(s);
+    }
+    for (const host of want) {
+      if (lanServers.has(host)) continue;
+      const s = makeServer(true);
+      let r: 'ok' | 'in-use' | 'gone';
+      try {
+        r = await listen(s, port, host);
+      } catch (e) {
+        if (strict) throw e;
+        logFault(`listening on ${host}:${port}`, e);
+        continue;
+      }
+      if (r === 'ok') {
+        lanServers.set(host, s);
+        reportedInUse.delete(host);
+      } else if (r === 'in-use') {
+        if (strict) throw new Refusal(portTaken(port).message, 409, 'REFUSED');
+        if (!reportedInUse.has(host)) process.stderr.write(`tracker: port ${port} on ${host} is held by another program: the tracker does not answer the network on that address until it is free\n`);
+        reportedInUse.add(host);
+      }
+    }
   }
-  /** Only the network listener is closed: the computer's own connections (and the request that asked) stay. */
+  async function refreshNetwork(): Promise<void> {
+    if (bindMode !== 'each-address') return;
+    await serially(() => {
+      lan.invalidate(); // the Host allow-list and the self-check read the same addresses as the listeners from here on
+      return syncNetwork(networkOn, false);
+    });
+  }
+  /** refreshNetwork, with a failure told as one line on stderr and returned (null: it worked). */
+  async function tryRefresh(): Promise<string | null> {
+    try {
+      await refreshNetwork();
+      return null;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      process.stderr.write(`tracker: could not re-read this computer's addresses for the network listener (${why}); trying again in ${NETWORK_REFRESH_MS / 1000} s\n`);
+      return `could not re-read this computer's addresses: ${why}`;
+    }
+  }
+  /** Listen for the network as well (IPv4). Requests are still refused unless the peer and the address dialled are private and on a home network (see network.ts). */
+  // The switch's state changes inside the queue too: an "on" and an "off" (or close()) that overlap end in the order they were asked,
+  // and no refresh timer outlives an "off".
+  async function openNetwork(): Promise<void> {
+    opts.networkQueued?.('on');
+    await serially(async () => {
+      if (networkOn) return; // on already (two "on" in a row)
+      try {
+        await syncNetwork(true, true);
+      } catch (e) {
+        await syncNetwork(false, false);
+        throw e;
+      }
+      networkOn = true;
+      if (bindMode === 'each-address' && !netTimer) {
+        // a throw (os.networkInterfaces() can fail in a sandbox) is one line, and the next tick tries again
+        netTimer = setInterval(() => void tryRefresh(), NETWORK_REFRESH_MS);
+        netTimer.unref();
+      }
+    });
+  }
+  /** Only the network listeners are closed: the computer's own connections (and the request that asked) stay. */
   async function closeNetwork(): Promise<void> {
-    networkOn = false;
-    const s = lanServer;
-    lanServer = null;
-    if (s) await stopListening(s);
+    opts.networkQueued?.('off');
+    await serially(async () => {
+      networkOn = false;
+      if (netTimer) clearInterval(netTimer);
+      netTimer = null;
+      await syncNetwork(false, false);
+    });
   }
   /** Write keys into the settings file; false = it could not be saved (the setting still works until the next start). */
   function saveSettings(patch: Record<string, unknown>): boolean {
@@ -899,7 +1042,8 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
     networkOn: () => networkOn,
     homeNetworks: () => homeNets.slice(),
     adopted,
-    lanServer: () => lanServer,
+    lanServers: () => [...lanServers.values()],
+    refreshNetwork,
     close: async () => {
       if (watch) clearInterval(watch);
       await j.stop();
@@ -985,7 +1129,7 @@ if (import.meta.main) {
     process.stdout.write(`tracker: ${r.url}  (database ${env.neo4jUri}, evidence files in ${env.dataDir}/evidence/files)\n`);
     const addresses = r.networkOn() ? r.lan.displayAddresses(r.port) : [];
     const other = r.networkOn() && addresses.length === 0 ? r.lan.currentSubnets() : [];
-    process.stdout.write(networkStartupText({ on: r.networkOn(), addresses, locked: env.network !== null, adopted: r.adopted, otherNetworks: other }));
+    process.stdout.write(networkStartupText({ on: r.networkOn(), addresses, locked: env.network !== null, adopted: r.adopted, otherNetworks: other, virtualHomes: r.lan.virtualHomes() }));
     // one line when it is asked to stop (Ctrl+C, a stop signal): the person sees that it ended and that the data is kept
     const stop = (): void =>
       void r.close().then(() => {

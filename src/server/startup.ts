@@ -18,17 +18,26 @@ export interface StartupInfo {
   adopted?: string[];
   /** The private networks this computer is on now when none of them is a home network (nothing is served to the network). */
   otherNetworks?: string[];
+  /** Home networks that are a virtual bridge or tunnel of this computer (Lan.virtualHomes): an older start may have adopted them. */
+  virtualHomes?: { network: string; iface: string }[];
+}
+
+/** One line per home network that is a virtual bridge or tunnel of this computer. Nothing is removed by itself: the owner may mean it. */
+export function virtualHomeLines(list: readonly { network: string; iface: string }[] = []): string[] {
+  return list.map((v) => `Home network ${v.network} is a virtual bridge of this computer (${v.iface}); remove it from "home_networks" in ${SETTINGS_FILE} unless you mean it: containers and virtual machines on it can open the pairing page.`);
 }
 
 export function networkStartupText(i: StartupInfo): string {
+  const notices = virtualHomeLines(i.virtualHomes);
   if (!i.on) {
     return [
+      ...notices,
       'Network access is OFF: only this computer can open the tracker.',
       `To let a phone on your home Wi-Fi open it: ${i.locked ? 'start with DRAGSILK_NETWORK=1' : 'turn the switch on in the tracker ("Open on your phone"), or set "network_access": true in ' + SETTINGS_FILE}.`,
       '',
     ].join('\n');
   }
-  const lines: string[] = [];
+  const lines: string[] = [...notices];
   if (i.adopted && i.adopted.length > 0) lines.push(`First start with network access on: ${i.adopted.join(', ')} is now your home network (saved as "home_networks" in ${SETTINGS_FILE}). The tracker opens only to home networks.`);
   if (i.otherNetworks && i.otherNetworks.length > 0) {
     return [

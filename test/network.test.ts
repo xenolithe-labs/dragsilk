@@ -2,7 +2,8 @@
 import type { NetworkInterfaceInfo } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { isFromPage, ownerCookieName } from '../src/server/server.ts';
-import { Lan, classifyPeer, inSubnet, isPrivateIp, normalizeHost, normalizeIp, parseCidr, subnetOf } from '../src/server/network.ts';
+import { Lan, classifyPeer, inSubnet, isPrivateIp, isVirtualInterface, normalizeHost, normalizeIp, parseCidr, privateIpv4Addresses, subnetOf } from '../src/server/network.ts';
+import { networkStartupText } from '../src/server/startup.ts';
 
 /** The mDNS suffix, built here so that no whole computer name stands in this file. */
 const LOCAL = ['', 'local'].join('.');
@@ -94,6 +95,85 @@ describe('peer rules', () => {
 
   it('a peer that is this computer on its own LAN address is a device like any other, not the computer', () => {
     expect(classifyPeer('192.168.68.50', '192.168.68.50')).toBe('lan');
+  });
+
+  it('only loopback to loopback is the computer: any side that is not 127/8 (IPv4-mapped, IPv6 loopback, a private or public address) is not', () => {
+    for (const [r, l] of [['127.0.0.1', '127.0.0.1'], ['::ffff:127.0.0.1', '::ffff:127.0.0.1'], ['127.0.0.5', '127.0.0.1'], ['127.0.0.1', '127.0.0.2']]) expect(classifyPeer(r, l), `${r} -> ${l}`).toBe('loopback');
+    const notOwn: [string | undefined, string | undefined][] = [
+      ['127.0.0.1', '192.168.68.50'], // a loopback source towards a network address (what a forged or martian packet would say)
+      ['::ffff:127.0.0.1', '::ffff:192.168.68.50'],
+      ['192.168.68.77', '127.0.0.1'],
+      ['::ffff:192.168.68.77', '::ffff:127.0.0.1'],
+      ['::1', '::1'],
+      ['::1', '127.0.0.1'],
+      ['127.0.0.1', '::1'],
+      ['127.0.0.1', '0.0.0.0'],
+      ['127.0.0.1', '8.8.8.8'],
+      ['127.0.0.1', undefined],
+      [undefined, '127.0.0.1'],
+      ['::ffff:7f00:1', '127.0.0.1'], // the hex spelling of a mapped 127.0.0.1 is not read as one
+    ];
+    for (const [r, l] of notOwn) expect(classifyPeer(r, l), `${r} -> ${l}`).not.toBe('loopback');
+  });
+
+  it('the addresses the network listener listens on, one per address, are the private IPv4 ones of real interfaces, and a virtual one only when its network is named home', () => {
+    const ifs = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
+      lo: [{ address: '127.0.0.1', internal: true, family: 'IPv4' } as NetworkInterfaceInfo, { address: '::1', internal: true, family: 'IPv6' } as NetworkInterfaceInfo],
+      eth0: [{ address: '192.168.68.50', internal: false, family: 'IPv4' } as NetworkInterfaceInfo, { address: 'fe80::1', internal: false, family: 'IPv6' } as NetworkInterfaceInfo],
+      wan: [{ address: '203.0.113.9', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+      docker0: [{ address: '172.17.0.1', internal: false, family: 4 as unknown as 'IPv4' } as NetworkInterfaceInfo],
+      twin: [{ address: '192.168.68.50', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+    });
+    expect(privateIpv4Addresses(ifs)).toEqual(['192.168.68.50']);
+    expect(privateIpv4Addresses(ifs, (a) => inSubnet(a, '172.17.0.0/16'))).toEqual(['192.168.68.50', '172.17.0.1']);
+  });
+
+  it('virtual bridges, tunnels and VM networks are known by name; real interfaces and a bridge made for the LAN itself are not', () => {
+    const virtual = [
+      ...['docker0', 'docker1', 'docker_gwbridge', 'br-3f2a9c1d0e4b', 'veth1a2b3c', 'podman0', 'nerdctl0', 'cni0', 'flannel.1', 'cilium_host', 'weave', 'kube-bridge'],
+      ...['virbr0', 'vnet0', 'lxcbr0', 'lxdbr0', 'incusbr0', 'vmnet8', 'vboxnet0', 'bridge0', 'bridge100'],
+      ...['tun0', 'tap0', 'utun3', 'wg0', 'wg-home', 'wgvpn', 'ppp0', 'ipsec0', 'cscotun0', 'gpd0', 'nordlynx', 'proton0', 'zt7nnig26', 'tailscale0'],
+    ];
+    for (const n of virtual) expect(isVirtualInterface(n), n).toBe(true);
+    for (const n of ['en0', 'en1', 'eth0', 'eno1', 'enp3s0', 'enp0s31f6', 'wlan0', 'wlp2s0', 'br0', 'bond0', 'lo', 'lo0', 'awdl0', 'tunnel', 'vnetx', 'bridge']) expect(isVirtualInterface(n), n).toBe(false);
+  });
+});
+
+describe('virtual interfaces and home networks', () => {
+  const ifs = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
+    en0: [{ address: '192.168.68.50', netmask: '255.255.255.0', cidr: '192.168.68.50/24', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+    docker0: [{ address: '172.17.0.1', netmask: '255.255.0.0', cidr: '172.17.0.1/16', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+    'br-3f2a9c1d0e4b': [{ address: '172.18.0.1', netmask: '255.255.0.0', cidr: '172.18.0.1/16', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+  });
+  const make = (): Lan => new Lan({ interfaces: ifs, localHostName: () => 'Test-Mac' });
+
+  it('a virtual network is not a network this computer is on: it is never adopted, served or shown', () => {
+    const lan = make();
+    expect(lan.currentSubnets()).toEqual(['192.168.68.0/24']);
+    expect(lan.addresses()).toEqual(['192.168.68.50']); // no home list (the plain rules)
+    lan.setHome(['192.168.68.0/24']);
+    expect(lan.addresses()).toEqual(['192.168.68.50']);
+    expect(lan.allowedHosts(4600).has('172.17.0.1:4600')).toBe(false);
+    expect(lan.virtualHomes()).toEqual([]);
+  });
+
+  it('on another network only the virtual ones are left: nothing is served (no "home" from docker0 alone)', () => {
+    const lan = new Lan({ interfaces: () => ({ wlan0: [{ address: '10.40.0.7', netmask: '255.255.255.0', internal: false, family: 'IPv4' } as NetworkInterfaceInfo], docker0: ifs()['docker0']! }), localHostName: () => 'Test-Mac' });
+    lan.setHome(['192.168.68.0/24']);
+    expect(lan.addresses()).toEqual([]);
+    expect(lan.currentSubnets()).toEqual(['10.40.0.0/24']);
+  });
+
+  it('a virtual network the owner names in home_networks is served, and the start-up line names it', () => {
+    const lan = make();
+    lan.setHome(['192.168.68.0/24', '172.17.0.0/16']);
+    expect(lan.addresses()).toEqual(['192.168.68.50', '172.17.0.1']);
+    expect(lan.virtualHomes()).toEqual([{ network: '172.17.0.0/16', iface: 'docker0' }]);
+    const text = networkStartupText({ on: true, addresses: ['192.168.68.50:4600'], locked: false, virtualHomes: lan.virtualHomes() });
+    expect(text).toContain('Home network 172.17.0.0/16 is a virtual bridge of this computer (docker0); remove it from "home_networks"');
+    expect(text).toContain('unless you mean it');
+    expect(networkStartupText({ on: false, addresses: [], locked: false, virtualHomes: lan.virtualHomes() })).toContain('172.17.0.0/16 is a virtual bridge');
+    expect(networkStartupText({ on: true, addresses: [], locked: false })).not.toContain('virtual bridge');
   });
 });
 
