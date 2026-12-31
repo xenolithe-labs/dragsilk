@@ -165,6 +165,7 @@ export function createMcpServer(o: McpOptions): McpServer {
     if (other) return fail(`${name} is a ${kind === 'read' ? 'write: use the write tool' : 'read: use the read tool'}.`);
     return fail(`${name} is not a tracker ${kind} operation offered here. Use search to find one.`);
   };
+  let writeChain: Promise<void> = Promise.resolve();
   const args = z.record(z.string(), z.unknown()).optional();
   const agent = z.string().optional();
   /**
@@ -220,7 +221,11 @@ export function createMcpServer(o: McpOptions): McpServer {
       if (!Object.hasOwn(AGENT_MUTATIONS, op)) return unknownOp(op, 'write');
       const name = callerOf(op, a, who);
       if (typeof name !== 'string') return name;
-      return call(name === '' ? o.client : o.client.as(name), op, a, 'write');
+      // one write at a time, in the order the calls came in: two concurrent calls each look at the outbox before they send, and a call
+      // that found the tracker away must not be overtaken by a later one that found it back
+      const turn = writeChain.then(() => call(name === '' ? o.client : o.client.as(name), op, a, 'write'));
+      writeChain = turn.then(() => undefined, () => undefined);
+      return turn;
     },
   );
   const runner = o.runner;

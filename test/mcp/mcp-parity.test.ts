@@ -851,6 +851,34 @@ describe('the MCP server against a real tracker server: parity with the command 
     });
   });
 
+  describe('writes of one MCP process keep their order', () => {
+    it('two write calls at once are sent in the order they came in, even when the first one is slower to start', async () => {
+      const sentOrder: string[] = [];
+      const done = { ok: true, id: 'x', message: null, change: null };
+      const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { variables: { text?: string } };
+        sentOrder.push(String(body.variables.text));
+        return new Response(JSON.stringify({ data: { addNote: done } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      let first = true;
+      const client = tracker({ by: 'agent-7', url: 'http://127.0.0.1:1', run: 'order', fetch: fakeFetch, beforeWrite: async () => {
+        const slow = first;
+        first = false;
+        if (slow) await new Promise((r) => setTimeout(r, 150)); // the first call looks at the outbox for a while
+        return null;
+      } });
+      const c = await connect({ client });
+      try {
+        const a = c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'slice8', section: 'log', text: 'first' } } });
+        const b = c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'slice8', section: 'log', text: 'second' } } });
+        await Promise.all([a, b]);
+        expect(sentOrder).toEqual(['first', 'second']);
+      } finally {
+        await c.close();
+      }
+    });
+  });
+
   describe('M4: a slow tracker', () => {
     const timeout = ((): Promise<Response> => Promise.reject(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))) as typeof fetch;
 
