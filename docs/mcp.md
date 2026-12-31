@@ -80,7 +80,7 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 
 ### The operations
 
-27 operations: 7 reads and 20 writes. The names are the ones `search` prints.
+36 operations: 16 reads and 20 writes, in groups. The names are the ones `search` prints.
 
 | Operation | Kind | What it is for |
 | --- | --- | --- |
@@ -91,6 +91,8 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `history` | read | Every change that touched one record, newest first. |
 | `turns` | read | Whose turn it is on every open decision, waiting work item and commented bug. |
 | `link` | read | The stable link of a record in the page (`#/work/login-page`). |
+| `listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures` | read | The lists of the command line: see [lists](#lists). |
+| `doctor` | read | What `dragsilk doctor` lists. |
 | `claimWork` | write | Take a work item: the same as `dragsilk claim`. |
 | `renewLease` | write | Extend your lease. |
 | `setStage` | write | Move a work item to a stage, with a state and who it waits on. |
@@ -107,6 +109,22 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `setSummary` | write | Set a record's one-line summary or context. |
 | `addExtractedFact`, `dismissExtractedFact` | write | Record, or dismiss, a fact your model extracted from a record's text. |
 | `addDependency`, `removeDependency` | write | Say a work item waits for another, or no longer does. |
+
+### Lists
+
+`dragsilk list work|queue|items|releases|initiatives|decisions|bugs|features` has one read each. A list read answers one page of compact rows, never the whole list:
+
+```json
+{ "rows": [{ "id": "login-page", "title": "Login page", "stage": "build", "state": "running", "waitingOn": null, "release": "0.8.0", "item": "I-003" }], "total": 1, "more": false }
+```
+
+- `limit` is the size of the page. Without it a page has `mcp_list_default` rows (30); no `limit` goes above `mcp_list_max` (100). A `limit` that is not a whole number from 1 is refused before anything is read. `total` is how many rows there were after the filters, `more` says that `total` is larger than the page: ask for a narrower list, not for more.
+- The filters are the flags of the command line: `listWork` takes `state`, `stage`, `release`; `listItems` `release` (a full id, or only its version) and `initiative` (`P-001`, or `none`); `listInitiatives` `status`; `listDecisions` `turn` (`owner` or `agent`) and `status` (`open` or `answered`); `listBugs` `severity` and `open` (`true`: only bugs whose status is open); `listFeatures` `domain`, `status`, `edition` and `search`. A value that is not one of the words the filter knows is refused with the words it knows.
+- The order is the command line's: work and items by id or in the roadmap's order, decisions by number, bugs worst first, the queue in the owner's order (`place`), releases in the roadmap's order.
+- `doctor` answers the lists of [health lists](doctor.md) that have lines, with their `count` and the first `lines` lines of each (default 5). It can take longer than other reads.
+- Lists are reads: `read`, and `tracker.listBugs({ open: true })` in `execute`. When the server is down they fail like any read.
+
+What has no operation of its own: `dragsilk show <id>` is `context` (the bounded read of one record, with its neighbours) and `find` (its status and title); `dragsilk list comments` and `list research` are `comments` and `research`. `dragsilk verify` stays on the command line: it checks that the evidence files are on this computer's disk. `dragsilk info` stays on the command line: it describes the HTTP API, and `search` already describes the operations of this server.
 
 `addResearch` records a web address, a vault file or a file that is not a topic folder, like `dragsilk research add`; a topic folder of the research folder is refused, because its record is made from its README by the sync.
 
@@ -125,6 +143,8 @@ In the settings file (see [settings](settings.md)):
 | --- | --- | --- |
 | `mcp_enabled` | `true` | `false` turns the MCP server off: `dragsilk mcp` refuses to start. |
 | `mcp_output_max_chars` | `8000` | The most characters one tool answer holds; a longer one is cut and says so. |
+| `mcp_list_default` | `30` | The rows of a list read that gives no `limit`. |
+| `mcp_list_max` | `100` | The most rows of one list read, whatever `limit` asks for. |
 | `mcp_execute_enabled` | `false` | `true` offers the `execute` tool. |
 | `sandbox_time_ms` | `5000` | The longest one program may run. |
 | `sandbox_memory_mb` | `32` | The memory one program may use. |

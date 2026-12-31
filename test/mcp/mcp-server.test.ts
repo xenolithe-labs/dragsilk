@@ -68,7 +68,7 @@ describe('the MCP server against a real tracker server', () => {
     const all = await mcp.callTool({ name: 'search', arguments: { limit: 30 } });
     // every agent mutation and declared read of src/client/agent-ops.ts
     const ops = Object.keys(AGENT_MUTATIONS).length + Object.keys(AGENT_READS).length;
-    expect(text(all)).toMatch(new RegExp(`^${ops} of ${ops} matching \\(${ops} operations in all\\):`));
+    expect(text(all)).toMatch(new RegExp(`^${Math.min(ops, 30)} of ${ops} matching \\(${ops} operations in all\\):`)); // one search shows 30 at most
     const owner = await mcp.callTool({ name: 'search', arguments: { query: 'answerDecision' } });
     expect(text(owner)).toContain('not offered: answerDecision (owner only)');
   });

@@ -50,6 +50,8 @@ Add the commit contract to the repository so every commit is checked: the `commi
 
 An agent host that speaks MCP can use the same operations without a shell: see [MCP](mcp.md). Give the agent the same brief; it replaces the commands with the `search`, `read` and `write` tools.
 
+Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`, `doctor`): `read` with `{ "op": "listBugs", "args": { "open": true, "limit": 10 } }` is `dragsilk list bugs --open`. Check `more` before you assume the page is the whole list.
+
 ## Sessions
 
 If your agent harness has a session id, set `DRAGSILK_SESSION` in the agent's environment. Its claim of a work item is then exclusive for a lease, and two agents cannot take one work item at once: see [sessions and leases](protocol.md#sessions-and-leases).

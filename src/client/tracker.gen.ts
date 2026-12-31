@@ -8,6 +8,7 @@ export { TrackerFault, TrackerRefused, TrackerUnreachable, type ClientOptions } 
 
 export interface Done { ok: boolean; id: string | null; message: string | null; change: { id: string; n: number; ownerN: number | null; summary: string } | null }
 export interface OptionInput { key: string; text: string }
+export interface Page<R> { rows: R[]; total: number; more: boolean }
 export type WaitingOn = 'owner' | 'agent' | 'machine';
 export type WorkState = 'running' | 'waiting' | 'blocked' | 'paused' | 'queued' | 'done' | 'dropped';
 
@@ -68,6 +69,24 @@ export interface Tracker {
   history(a: { id: string; limit?: number }): Promise<{ id: string; n: number; at: string; by: string; action: string; summary: string }[]>;
   /** Whose turn it is on every open decision, waiting work item and commented bug. */
   turns(): Promise<{ asOf: string; rows: { id: string; kind: string; who: string; cause: string; since: string | null }[] }>;
+  /** The work items, by id: stage, state, release and the item each builds. Filters state, stage, release. */
+  listWork(a?: { state?: string; stage?: string; release?: string; limit?: number }): Promise<Page<{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }>>;
+  /** The queue the owner keeps: what to start next, lowest place first (items and bugs). */
+  listQueue(a?: { limit?: number }): Promise<Page<{ place: number; id: string; title: string }>>;
+  /** The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none). */
+  listItems(a?: { release?: string; initiative?: string; limit?: number }): Promise<Page<{ id: string; title: string; status: string; release: string | null; initiative: string | null }>>;
+  /** Releases and shelves in the roadmap order: kind, status, item counts, bugs that hold it, work. */
+  listReleases(a?: { limit?: number }): Promise<Page<{ place: number; id: string; title: string | null; kind: string; status: string; items: number; done: number; heldBugs: number; work: number }>>;
+  /** Initiatives in the order of the Initiatives tab: status, progress, items per release, work by state. */
+  listInitiatives(a?: { status?: string; limit?: number }): Promise<Page<{ id: string; title: string; status: string; items: number; done: number; releases: string[]; work: string[]; openDecisions: number; holdingBugs: number }>>;
+  /** Decisions by number: status, recommendation, whose turn it is. Filters turn (owner | agent), status (open | answered). */
+  listDecisions(a?: { turn?: string; status?: string; limit?: number }): Promise<Page<{ id: string; title: string; status: string; d: string | null; recommendation: string | null; turn: string | null; since: string | null }>>;
+  /** Bugs that a checkout still holds, worst first. Filters severity (blocker | unknown | major | minor), open (true: status open only). */
+  listBugs(a?: { severity?: string; open?: boolean; limit?: number }): Promise<Page<{ id: string; title: string; severity: string; ownerSeverity: string | null; status: string; found: string | null }>>;
+  /** The features of the registry by domain. Filters domain, status (planned | in-progress | shipped), edition, search. */
+  listFeatures(a?: { domain?: string; status?: string; edition?: string; search?: string; limit?: number }): Promise<Page<{ id: string; domain: string; status: string; edition: string; description: string }>>;
+  /** What dragsilk doctor lists: the lists that have lines, each with its count and its first `lines` lines (default 5). */
+  doctor(a?: { lines?: number; limit?: number }): Promise<Page<{ key: string; title: string; information: boolean; count: number; lines: string[] }>>;
   /** The stable link of a record in the page. */
   link(a: { id: string }): Promise<string>;
   /** Any other read document (GraphQL, see GET /api/info); a mutation is refused here. */

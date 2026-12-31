@@ -2,6 +2,12 @@
 
 All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) except that anything may change before 1.0.
 
+## Unreleased
+
+### Added
+
+- MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page.
+
 ## 0.1.0 (unreleased)
 
 First public version.

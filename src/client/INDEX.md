@@ -38,5 +38,14 @@ Reads:
 - `comments({ about?, limit? })` Comments, newest first; about = a record id.
 - `history({ id, limit? })` Every change that touched one record, newest first.
 - `turns()` Whose turn it is on every open decision, waiting work item and commented bug.
+- `listWork({ state?, stage?, release?, limit? })` The work items, by id: stage, state, release and the item each builds. Filters state, stage, release.
+- `listQueue({ limit? })` The queue the owner keeps: what to start next, lowest place first (items and bugs).
+- `listItems({ release?, initiative?, limit? })` The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none).
+- `listReleases({ limit? })` Releases and shelves in the roadmap order: kind, status, item counts, bugs that hold it, work.
+- `listInitiatives({ status?, limit? })` Initiatives in the order of the Initiatives tab: status, progress, items per release, work by state.
+- `listDecisions({ turn?, status?, limit? })` Decisions by number: status, recommendation, whose turn it is. Filters turn (owner | agent), status (open | answered).
+- `listBugs({ severity?, open?, limit? })` Bugs that a checkout still holds, worst first. Filters severity (blocker | unknown | major | minor), open (true: status open only).
+- `listFeatures({ domain?, status?, edition?, search?, limit? })` The features of the registry by domain. Filters domain, status (planned | in-progress | shipped), edition, search.
+- `doctor({ lines?, limit? })` What dragsilk doctor lists: the lists that have lines, each with its count and its first `lines` lines (default 5).
 - `link({ id })` The stable link of a record in the page.
 - `query(document, variables?)` Any other read document.

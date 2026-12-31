@@ -1,0 +1,233 @@
+// The MCP channel does what the command line does (work item mcp-parity): lists (I-151), the writes of the lead agent
+// (I-152), the agent name of one call (I-153), a write while the server is down (I-154), the owner's feed (I-155) and
+// decisions (I-157). Every block drives a real MCP client over an in-memory transport against a real test server, and
+// once over stdio as `dragsilk mcp`. Parity, not new power: what the server refuses an agent today is refused here too.
+// docs/mcp.md
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { AGENT_READS } from '../../src/client/agent-ops.ts';
+import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from '../../src/client/shapes.ts';
+import { tracker } from '../../src/client/tracker.gen.ts';
+import { programRunner } from '../../src/mcp/execute.ts';
+import { createMcpServer, type McpOptions } from '../../src/mcp/server.ts';
+import { cleanup, startTestServer, TRACK, type TestServer } from '../helpers.ts';
+import { openGraph, reset, type Graph } from '../graph/helper.ts';
+import { importEverything } from '../graph/fixture.ts';
+import { must } from '../graph/kit.ts';
+
+type Text = { content: { type: string; text?: string }[]; isError?: boolean };
+const text = (r: unknown): string => ((r as Text).content ?? []).map((c) => c.text ?? '').join('');
+
+async function connect(o: McpOptions): Promise<Client> {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(o).connect(serverSide);
+  const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+  await c.connect(clientSide);
+  return c;
+}
+
+const json = (r: unknown): any => JSON.parse(text(r)); // eslint-disable-line @typescript-eslint/no-explicit-any -- a test reads whatever shape the answer has
+
+describe('I-151: the list shapes without a server', () => {
+  it('a page is cut to the limit, says how many there were, and says whether more are left', () => {
+    expect(toPage([1, 2, 3], 2)).toEqual({ rows: [1, 2], total: 3, more: true });
+    expect(toPage([1, 2], 2)).toEqual({ rows: [1, 2], total: 2, more: false });
+    expect(toPage([], 5)).toEqual({ rows: [], total: 0, more: false });
+  });
+
+  it('the size is the default, or the limit cut to the ceiling; a limit that is not a whole number from 1 is refused', () => {
+    const l = { listDefault: 30, listMax: 100 };
+    expect(DEFAULT_LIST_DEFAULT).toBe(30);
+    expect(DEFAULT_LIST_MAX).toBe(100);
+    expect(pageSize(undefined, l)).toBe(30);
+    expect(pageSize(5, l)).toBe(5);
+    expect(pageSize(5000, l)).toBe(100);
+    expect(pageSize(undefined, { listDefault: 50, listMax: 20 })).toBe(20);
+    for (const bad of [0, -1, 1.5, '5', NaN]) expect(() => pageSize(bad, l)).toThrow(/limit must be a whole number from 1/);
+  });
+
+  it('every list read of the table names a shape that exists', () => {
+    const lists = Object.entries(AGENT_READS).filter(([, e]) => 'list' in e);
+    expect(lists.length).toBeGreaterThanOrEqual(9);
+    for (const [name, e] of lists) expect(SHAPES, name).toHaveProperty((e as { list: { shape: string } }).list.shape);
+  });
+
+  it('bugs are worst first, filtered by severity and by open; decisions by number and by turn', () => {
+    const bugs = [
+      { id: 'BUG-3', title: 'c', severity: 'minor', status: 'open', found: '2026-12-01', ownerSeverity: null },
+      { id: 'BUG-1', title: 'a', severity: 'blocker', status: 'fixed', found: '2026-12-02', ownerSeverity: null },
+      { id: 'BUG-2', title: 'b', severity: 'major', status: 'open', found: '2026-12-03', ownerSeverity: 'blocker' },
+    ];
+    expect(SHAPES['bugs']!(bugs, {}).map((b) => (b as { id: string }).id)).toEqual(['BUG-1', 'BUG-2', 'BUG-3']);
+    expect(SHAPES['bugs']!(bugs, { open: true }).map((b) => (b as { id: string }).id)).toEqual(['BUG-2', 'BUG-3']);
+    expect(SHAPES['bugs']!(bugs, { severity: 'major' })).toHaveLength(1);
+    expect(() => SHAPES['bugs']!(bugs, { severity: 'huge' })).toThrow(/severity "huge" is not one of/);
+    const ds = [
+      { id: 'W9', title: 'x', status: 'open', d: null, recommends: [{ key: 'a' }], turn: { who: 'owner', since: 's' } },
+      { id: 'W10', title: 'y', status: 'open', d: null, recommends: [], turn: { who: 'agent', since: null } },
+    ];
+    expect(SHAPES['decisions']!(ds, {}).map((d) => (d as { id: string }).id)).toEqual(['W9', 'W10']);
+    expect(SHAPES['decisions']!(ds, { turn: 'agent' })).toEqual([{ id: 'W10', title: 'y', status: 'open', d: null, recommendation: null, turn: 'agent', since: null }]);
+    expect(() => SHAPES['decisions']!(ds, { turn: 'both' })).toThrow(/turn "both" is not one of/);
+  });
+
+  it('items filter by release (the full id or its version) and by initiative (none = in no initiative)', () => {
+    const board = [{ release: { id: 'p@1.0' }, entries: [{ items: [{ id: 'I-001', title: 't', status: 'planned', release: 'p@1.0', initiative: 'P-001' }, { id: 'I-002', title: 'u', status: 'planned', release: 'p@1.0', initiative: null }] }] }];
+    expect(SHAPES['items']!(board, { release: '1.0' })).toHaveLength(2);
+    expect(SHAPES['items']!(board, { release: 'p@1.0', initiative: 'none' })).toEqual([{ id: 'I-002', title: 'u', status: 'planned', release: 'p@1.0', initiative: null }]);
+    expect(SHAPES['items']!(board, { release: '2.0' })).toEqual([]);
+  });
+});
+
+describe('the MCP server against a real tracker server: parity with the command line', () => {
+  let g: Graph;
+  let S: TestServer;
+  let mcp: Client;
+  let exec: Client;
+  const session = (extra: Partial<McpOptions> = {}): McpOptions => ({ client: tracker({ by: 'agent-7', url: S.url, run: 'parity', listDefault: 3, listMax: 4 }), ...extra });
+  const read = async (c: Client, op: string, args: Record<string, unknown> = {}): Promise<Text & { json: any }> => {
+    const r = (await c.callTool({ name: 'read', arguments: { op, args } })) as Text;
+    return Object.assign(r, { json: r.isError ? null : json(r) });
+  };
+
+  beforeAll(async () => {
+    g = openGraph();
+    await reset(g.driver);
+    await importEverything(g);
+    await must(g, 'ask', { title: 'Open question', options: [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }], recommendation: 'a', about: ['slice8'] }, 'designer');
+    await must(g, 'queueAdd', { id: 'I-002' });
+    S = await startTestServer();
+    mcp = await connect(session());
+    exec = await connect(session({ runner: programRunner({ mcp_execute_enabled: true }) }));
+  }, 120_000);
+  afterAll(async () => {
+    await mcp?.close();
+    await exec?.close();
+    await S?.close();
+    await g?.close();
+    cleanup();
+  });
+
+  describe('I-151: lists', () => {
+    it('search finds the lists by words, and says what a page is', async () => {
+      const r = text(await mcp.callTool({ name: 'search', arguments: { query: 'bugs list severity' } }));
+      expect(r).toMatch(/^read listBugs \{ severity\?: string; open\?: boolean; limit\?: number \} -> Page<\{ id: string;/m);
+      expect(r).toMatch(/interface Page<R> \{ rows: R\[\]; total: number; more: boolean \}/);
+    });
+
+    it('listWork answers the work items by id, with the release and the item each builds, and filters by state', async () => {
+      const all = await read(mcp, 'listWork');
+      expect(all.json.rows).toEqual([{ id: 'slice8', title: 'Slice 8', stage: 'build', state: 'waiting', waitingOn: 'owner', release: '0.8.0', item: 'I-001' }]);
+      expect(all.json).toMatchObject({ total: 1, more: false });
+      expect((await read(mcp, 'listWork', { state: 'running' })).json.rows).toEqual([]);
+      expect((await read(mcp, 'listWork', { release: '0.8.0', stage: 'build' })).json.total).toBe(1);
+    });
+
+    it('listQueue keeps the owner order, listItems the roadmap order with the filters of the command line', async () => {
+      expect((await read(mcp, 'listQueue')).json.rows).toEqual([{ place: 1, id: 'I-001', title: 'Peek' }, { place: 2, id: 'BUG-20261203-a', title: expect.any(String) }, { place: 3, id: 'I-002', title: 'Idea' }]);
+      const items = (await read(mcp, 'listItems')).json.rows as { id: string; release: string; initiative: string | null }[];
+      expect(items.map((i) => i.id).sort()).toEqual(['I-001', 'I-002']);
+      expect((await read(mcp, 'listItems', { release: 'backlog' })).json.rows.map((i: { id: string }) => i.id)).toEqual(['I-002']);
+      expect((await read(mcp, 'listItems', { initiative: 'none' })).json.total).toBe(2);
+      expect((await read(mcp, 'listItems', { initiative: 'P-009' })).json.total).toBe(0);
+    });
+
+    it('listReleases, listInitiatives and listFeatures answer compact rows', async () => {
+      const rel = (await read(mcp, 'listReleases')).json;
+      expect(rel.rows.map((r: { id: string }) => r.id)).toEqual(['0.7.1', '0.8.0', 'backlog']);
+      expect(rel.more).toBe(true); // listMax is 4 here: the fourth release (later) is a fourth row, the page is 3
+      expect(rel.rows[1]).toMatchObject({ place: 2, id: '0.8.0', kind: 'release', status: 'in-progress', items: 1, work: 1 });
+      expect((await read(mcp, 'listInitiatives')).json).toEqual({ rows: [], total: 0, more: false });
+      expect((await read(mcp, 'listFeatures')).json).toMatchObject({ rows: [], more: false });
+    });
+
+    it('listDecisions: by number, with the turn; filters by turn and by status', async () => {
+      const all = (await read(mcp, 'listDecisions')).json;
+      expect(all.rows.map((d: { id: string }) => d.id)).toEqual(['W140', 'W141']);
+      expect(all.rows[0]).toMatchObject({ id: 'W140', status: 'answered', d: 'D672', recommendation: 'b' });
+      expect((await read(mcp, 'listDecisions', { status: 'open' })).json.rows.map((d: { id: string }) => d.id)).toEqual(['W141']);
+      expect((await read(mcp, 'listDecisions', { turn: 'owner' })).json.rows.map((d: { id: string }) => d.id)).toEqual(['W141']);
+      expect((await read(mcp, 'listDecisions', { turn: 'agent' })).json.rows).toEqual([]);
+    });
+
+    it('listBugs: worst first, only the ones a checkout holds, with the filters of the command line', async () => {
+      const r = await read(mcp, 'listBugs', { open: true });
+      // the worst first; the second is the stub of an owner's note about a bug no checkout holds a file for
+      expect(r.json.rows.map((b: { id: string }) => b.id)).toEqual(['BUG-20261203-a', 'BUG-20261203-zzz']);
+      expect(r.json.rows[0]).toMatchObject({ status: 'open', severity: 'blocker' });
+      expect((await read(mcp, 'listBugs', { severity: 'minor' })).json.total).toBe(0);
+      const bad = await read(mcp, 'listBugs', { severity: 'huge' });
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toMatch(/severity "huge" is not one of: blocker, unknown, major, minor/);
+    });
+
+    it('doctor answers the lists that have lines, each bounded by lines', async () => {
+      const r = await read(mcp, 'doctor', { lines: 1 });
+      expect(r.isError).toBeFalsy();
+      for (const l of r.json.rows) {
+        expect(l.count).toBeGreaterThan(0);
+        expect(l.lines.length).toBeLessThanOrEqual(1);
+      }
+      const bad = await read(mcp, 'doctor', { lines: -1 });
+      expect(text(bad)).toMatch(/lines must be a whole number from 0/);
+    });
+
+    it('a list is cut to the limit, never above the ceiling of the settings, and says more; a bad limit costs no read', async () => {
+      const own = await connect({ client: tracker({ by: 'agent-7', url: S.url, run: 'limits', listDefault: 2, listMax: 3 }) });
+      try {
+        const dflt = (await read(own, 'listReleases')).json;
+        expect([dflt.rows.length, dflt.total, dflt.more]).toEqual([2, 4, true]);
+        const asked = (await read(own, 'listReleases', { limit: 1 })).json;
+        expect([asked.rows.length, asked.more]).toEqual([1, true]);
+        const over = (await read(own, 'listReleases', { limit: 1000 })).json;
+        expect([over.rows.length, over.total, over.more]).toEqual([3, 4, true]);
+        const zero = await read(own, 'listReleases', { limit: 0 });
+        expect(zero.isError).toBe(true);
+        expect(text(zero)).toMatch(/limit must be a whole number from 1/);
+      } finally {
+        await own.close();
+      }
+    });
+
+    it('a program in the sandbox gets the same lists, with the same limits', async () => {
+      const r = text(await exec.callTool({ name: 'execute', arguments: { code: 'const p = await tracker.listReleases({ limit: 50 }); return [p.rows.length, p.total, p.more];' } }));
+      expect(r).toBe('returned: [4,4,false]\n[0 write(s) applied]');
+    });
+
+    it('owner-only operations stay refused through write and through execute, and nothing changes', async () => {
+      const before = (await read(mcp, 'listDecisions', { status: 'open' })).json;
+      for (const op of ['answerDecision', 'confirmExtractedFact', 'setBugSeverity', 'closeRelease', 'moveItems']) {
+        const w = (await mcp.callTool({ name: 'write', arguments: { op, args: { id: 'W141', answer: 'a', severity: 'minor' } } })) as Text;
+        expect(w.isError, op).toBe(true);
+        expect(text(w), op).toMatch(new RegExp(`^${op} is not (offered over MCP \\(|a tracker write operation offered here)`));
+        const p = (await exec.callTool({ name: 'execute', arguments: { code: `return await tracker.${op}({ id: 'W141', answer: 'a' });` } })) as Text;
+        expect(p.isError, op).toBe(true);
+        expect(text(p), op).toMatch(/TypeError|not a function|is not offered/);
+      }
+      expect((await read(mcp, 'listDecisions', { status: 'open' })).json).toEqual(before);
+    });
+  });
+
+  describe('I-151: one test through a real `dragsilk mcp` process', () => {
+    it('lists the work, the queue and the bugs over stdio, and keeps the tool list at four tools', async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'agent-9'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: S.url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: S.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        expect((await c.listTools()).tools.map((t) => t.name)).toEqual(['search', 'context', 'read', 'write']);
+        expect((await read(c, 'listWork')).json.rows.map((w: { id: string }) => w.id)).toEqual(['slice8']);
+        expect((await read(c, 'listQueue')).json.rows.map((w: { id: string }) => w.id)).toEqual(['I-001', 'BUG-20261203-a', 'I-002']);
+        expect((await read(c, 'listBugs', { open: true, limit: 1 })).json).toMatchObject({ total: 2, more: true });
+      } finally {
+        await c.close();
+      }
+    });
+  });
+});

@@ -3,7 +3,8 @@
 // when present): no node: imports, no process, no files, so the same code can later run in the sandbox of I-135 and
 // behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
-import { AGENT_MUTATIONS, AGENT_READS } from './agent-ops.ts';
+import { AGENT_MUTATIONS, AGENT_READS, type ReadEntry } from './agent-ops.ts';
+import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
 
 export interface ClientOptions {
   /** Your agent name: recorded on every write (caller.by). The names "owner" and "owner, by comment" are refused. */
@@ -16,6 +17,10 @@ export interface ClientOptions {
   waitMs?: number;
   /** A fetch to use instead of the global one (a test, or a sandbox that binds its own). */
   fetch?: typeof fetch;
+  /** The rows of a list read when it names no `limit` (the setting mcp_list_default). Default 30. */
+  listDefault?: number;
+  /** The most rows of a list read, whatever `limit` says (the setting mcp_list_max). Default 100. */
+  listMax?: number;
 }
 
 /** The tracker understood the call and said no (BAD_INPUT, NOT_FOUND, REFUSED, TOO_LARGE, BAD_REQUEST): nothing was recorded. */
@@ -77,7 +82,7 @@ export function bind(o: ClientOptions): Record<string, unknown> {
   let n = 0;
   let applied = 0;
 
-  async function post(query: string, variables: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+  async function post(query: string, variables: Record<string, unknown>, wait = waitMs): Promise<{ status: number; body: unknown }> {
     let res: Response;
     let text: string;
     try {
@@ -86,7 +91,7 @@ export function bind(o: ClientOptions): Record<string, unknown> {
         headers: { 'content-type': 'application/json', 'x-dragsilk': '1' },
         body: JSON.stringify({ query, variables }),
         redirect: 'error', // the tracker never redirects; an answer that does is not the tracker
-        ...(typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: globalThis.AbortSignal.timeout(waitMs) } : {}),
+        ...(typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: globalThis.AbortSignal.timeout(wait) } : {}),
       });
       text = await res.text();
     } catch (e) {
@@ -116,8 +121,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     throw new TrackerFault(out.message, applied);
   }
 
-  async function read(document: string, args: Record<string, unknown> | undefined, root: string | null): Promise<unknown> {
-    const r = await post(document, defined(args));
+  async function read(document: string, args: Record<string, unknown> | undefined, root: string | null, wait = waitMs): Promise<unknown> {
+    const r = await post(document, defined(args), wait);
     const o = typeof r.body === 'object' && r.body !== null ? (r.body as { data?: Record<string, unknown> | null; errors?: { message?: unknown; extensions?: { code?: unknown } }[] }) : null;
     const first = Array.isArray(o?.errors) ? o.errors[0] : undefined;
     const code = typeof first?.extensions?.code === 'string' ? first.extensions.code : '';
@@ -144,6 +149,24 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     },
   };
   for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(name, args);
-  for (const [name, entry] of Object.entries(AGENT_READS)) api[name] = (args?: Record<string, unknown>) => read(entry.document, args, rootField(entry.document));
+  const limits = { listDefault: o.listDefault ?? DEFAULT_LIST_DEFAULT, listMax: o.listMax ?? DEFAULT_LIST_MAX };
+  for (const [name, entry] of Object.entries(AGENT_READS) as [string, ReadEntry][]) {
+    const root = rootField(entry.document);
+    const { list } = entry;
+    if (!list) {
+      api[name] = (args?: Record<string, unknown>) => read(entry.document, args, root, entry.waitMs);
+      continue;
+    }
+    // a list read: only the variables its document declares go to the server; the filters and the limit are applied here
+    const declared = new Set([...entry.document.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1]!));
+    api[name] = async (args?: Record<string, unknown>) => {
+      const a = defined(args);
+      const size = pageSize(a['limit'], limits); // before anything is sent: a bad limit costs no read
+      const shape = SHAPES[list.shape];
+      if (!shape) throw new Error(`the read ${name} names the shape "${list.shape}", which does not exist`);
+      const data = await read(entry.document, Object.fromEntries(Object.entries(a).filter(([k]) => declared.has(k))), root, entry.waitMs);
+      return toPage(shape(data, a), size);
+    };
+  }
   return api;
 }

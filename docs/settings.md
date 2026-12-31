@@ -72,6 +72,8 @@ A file that is not valid stops the start with one message that names the file, t
 | `prime_line_chars` | `240` | The longest one line of `dragsilk prime` may be. 40 to 2000. |
 | `mcp_enabled` | `true` | `false` makes `dragsilk mcp` refuse to start. |
 | `mcp_output_max_chars` | `8000` | The most characters one MCP tool answer holds; a longer one is cut and says so. 500 to 200000. |
+| `mcp_list_default` | `30` | The rows of an MCP list read (`listWork`, `listBugs`, ...) when it gives no `limit`. 1 to 1000. |
+| `mcp_list_max` | `100` | The most rows of one MCP list read, whatever `limit` asks for. 1 to 1000. |
 | `mcp_execute_enabled` | `false` | `true` offers the MCP `execute` tool (a program run in a sandbox). |
 | `sandbox_time_ms` | `5000` | The longest one `execute` program may run. |
 | `sandbox_memory_mb` | `32` | The memory one `execute` program may use. |

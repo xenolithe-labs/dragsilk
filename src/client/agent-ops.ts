@@ -78,6 +78,15 @@ export interface ReadEntry {
   doc: string;
   /** A fixed read document with one root field; its variables become the function's argument object. */
   document: string;
+  /**
+   * A list read (I-151). The answer of the document goes through the function `shape` of src/client/shapes.ts, which
+   * filters, sorts and flattens it into compact rows; the client then cuts it to `limit` (default and ceiling are the
+   * settings mcp_list_default and mcp_list_max) and answers `{ rows, total, more }`. `row` is the TypeScript type of one
+   * row and `args` the filters the shape reads, both shown by search and the generated client.
+   */
+  list?: { shape: string; row: string; args: Record<string, string> };
+  /** How long one call may wait, in milliseconds, when the default of the client is too short (a read that reads git). */
+  waitMs?: number;
 }
 
 /** The declared reads. Each document is validated against graphql/schema.graphql by the generator and the test. */
@@ -105,6 +114,52 @@ export const AGENT_READS = {
   turns: {
     doc: "Whose turn it is on every open decision, waiting work item and commented bug.",
     document: 'query { turns { asOf rows { id kind who cause since } } }',
+  },
+  listWork: {
+    doc: 'The work items, by id: stage, state, release and the item each builds. Filters state, stage, release.',
+    document: 'query { works { id title stage state waitingOn release { id } inRelease { id } builds { id } } }',
+    list: { shape: 'work', row: '{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }', args: { state: 'string', stage: 'string', release: 'string' } },
+  },
+  listQueue: {
+    doc: 'The queue the owner keeps: what to start next, lowest place first (items and bugs).',
+    document: 'query { queues(where: { id: { eq: "queue" } }) { entriesConnection(sort: [{ edge: { position: ASC } }]) { edges { node { __typename ... on Item { id title } ... on Bug { id title } } } } } }',
+    list: { shape: 'queue', row: '{ place: number; id: string; title: string }', args: {} },
+  },
+  listItems: {
+    doc: "The roadmap's items in its order, with release and initiative. Filters release (a full id or its version), initiative (P-... or none).",
+    document: 'query { roadmapBoard { release { id } entries { items { id title status release initiative } } } }',
+    list: { shape: 'items', row: '{ id: string; title: string; status: string; release: string | null; initiative: string | null }', args: { release: 'string', initiative: 'string' } },
+  },
+  listReleases: {
+    doc: 'Releases and shelves in the roadmap order: kind, status, item counts, bugs that hold it, work.',
+    document: 'query { releaseBoard { id title kind status counts { total done k } heldBugCount workCount } }',
+    list: { shape: 'releases', row: '{ place: number; id: string; title: string | null; kind: string; status: string; items: number; done: number; heldBugs: number; work: number }', args: {} },
+  },
+  listInitiatives: {
+    doc: 'Initiatives in the order of the Initiatives tab: status, progress, items per release, work by state.',
+    document: 'query { initiativeBoard { initiatives { id title status counts { total done k } releases { release count } workByState { state count } openDecisions { id } holdingBugs { id } } } }',
+    list: { shape: 'initiatives', row: '{ id: string; title: string; status: string; items: number; done: number; releases: string[]; work: string[]; openDecisions: number; holdingBugs: number }', args: { status: 'string' } },
+  },
+  listDecisions: {
+    doc: 'Decisions by number: status, recommendation, whose turn it is. Filters turn (owner | agent), status (open | answered).',
+    document: 'query { decisions { id title status d recommends { key } turn { who since commentId } } }',
+    list: { shape: 'decisions', row: '{ id: string; title: string; status: string; d: string | null; recommendation: string | null; turn: string | null; since: string | null }', args: { turn: 'string', status: 'string' } },
+  },
+  listBugs: {
+    doc: 'Bugs that a checkout still holds, worst first. Filters severity (blocker | unknown | major | minor), open (true: status open only).',
+    document: 'query { bugs(where: { NOT: { gone: { eq: true } } }) { id title severity status found ownerSeverity severityPending } }',
+    list: { shape: 'bugs', row: '{ id: string; title: string; severity: string; ownerSeverity: string | null; status: string; found: string | null }', args: { severity: 'string', open: 'boolean' } },
+  },
+  listFeatures: {
+    doc: 'The features of the registry by domain. Filters domain, status (planned | in-progress | shipped), edition, search.',
+    document: 'query($domain: String, $status: String, $edition: String, $search: String) { featureList(domain: $domain, status: $status, edition: $edition, search: $search) { domains { rows { id domain description status edition } } } }',
+    list: { shape: 'features', row: '{ id: string; domain: string; status: string; edition: string; description: string }', args: {} },
+  },
+  doctor: {
+    doc: 'What dragsilk doctor lists: the lists that have lines, each with its count and its first `lines` lines (default 5).',
+    document: 'query { doctor { total lists { key title information count lines { id text command } } } }',
+    list: { shape: 'doctor', row: '{ key: string; title: string; information: boolean; count: number; lines: string[] }', args: { lines: 'number' } },
+    waitMs: 180000,
   },
   link: {
     doc: 'The stable link of a record in the page.',

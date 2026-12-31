@@ -110,6 +110,10 @@ const LegacyConfigSchema = z.object({
   mcp_enabled: z.boolean().optional(),
   /** `dragsilk mcp`: the most characters one tool answer may hold; a longer one is cut and says so (default 8000, about 2,000 tokens). Limits are settings. */
   mcp_output_max_chars: z.number().int().min(500).max(200000).optional(),
+  /** `dragsilk mcp` (I-151): the rows of a list read (listWork, listBugs, ...) when it names no `limit` (default 30). */
+  mcp_list_default: z.number().int().min(1).max(1000).optional(),
+  /** `dragsilk mcp`: the most rows of one list read, whatever `limit` asks for (default 100). Limits are settings. */
+  mcp_list_max: z.number().int().min(1).max(1000).optional(),
   /** `dragsilk mcp`: offer the `execute` tool, which runs one agent program in the sandbox (I-135) against the typed client (default false: off until the owner turns it on, CODE-EXECUTION.md 3c). */
   mcp_execute_enabled: z.boolean().optional(),
   /** The sandbox (src/sandbox/limits.ts, limits are settings): the wall time of one program, ms (default 5000). */

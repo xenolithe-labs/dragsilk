@@ -27,7 +27,7 @@ import {
   type TypeNode,
 } from 'graphql';
 import { MUTATION_ARGS } from '../cli/ops.ts';
-import { AGENT_MUTATIONS, AGENT_READS } from './agent-ops.ts';
+import { AGENT_MUTATIONS, AGENT_READS, type ReadEntry } from './agent-ops.ts';
 
 export const ROOT = resolve(import.meta.dirname, '..', '..');
 export const OUT_TS = 'src/client/tracker.gen.ts';
@@ -40,8 +40,26 @@ export function loadSchema(sdl: string): GraphQLSchema {
   // declared in it. assumeValidSDL skips the directives; the library's scalars are declared here when the file does not.
   const declared = new Set([...sdl.matchAll(/^scalar\s+(\w+)/gm)].map((m) => m[1]));
   const extra = ['DateTime', 'Date', 'BigInt'].filter((s) => !declared.has(s)).map((s) => `scalar ${s}`).join('\n');
-  return buildASTSchema(parse(`${extra}\n${sdl}`), { assumeValidSDL: true });
+  return buildASTSchema(parse(`${extra}\n${sdl}\n${LIBRARY_READS}`), { assumeValidSDL: true });
 }
+
+/**
+ * The reads the library generates for the node types of the file (`works`, `decisions`, `bugs`, `queues`, and the sorted
+ * connection of a queue) are not in the file, so a list document that uses them could not be checked. They are declared
+ * here, for the check only: `where` and `sort` take any literal (the library validates them when the server runs it).
+ */
+const LIBRARY_READS = `
+scalar WhereInput
+extend type Query {
+  works(where: WhereInput, sort: WhereInput): [Work!]!
+  decisions(where: WhereInput, sort: WhereInput): [Decision!]!
+  bugs(where: WhereInput, sort: WhereInput): [Bug!]!
+  queues(where: WhereInput): [Queue!]!
+}
+extend type Queue { entriesConnection(sort: WhereInput): QueueEntriesConnection! }
+type QueueEntriesConnection { totalCount: Int! edges: [QueueEdge!]! }
+type QueueEdge { properties: Queued! node: Queueable! }
+`;
 
 class Emitter {
   readonly named = new Map<string, string>();
@@ -148,6 +166,15 @@ export function collect(schema: GraphQLSchema): { emitter: Emitter; fns: Fn[] } 
     if (root.kind !== Kind.FIELD || root.alias) throw new Error(`read ${name}: a plain root field`);
     const field = query.getFields()[root.name.value]!;
     const fields = (op.variableDefinitions ?? []).map((v) => ({ name: v.variable.name.value, type: e.inputNode(v.type), required: v.type.kind === Kind.NON_NULL_TYPE && !v.defaultValue }));
+    const list = (entry as ReadEntry).list;
+    if (list) {
+      // a list read: the filters its shape reads, then `limit`; it answers one page of compact rows
+      for (const [k, type] of Object.entries(list.args)) if (!fields.some((f) => f.name === k)) fields.push({ name: k, type, required: false });
+      fields.push({ name: 'limit', type: 'number', required: false });
+      e.named.set('Page', 'export interface Page<R> { rows: R[]; total: number; more: boolean }');
+      fns.push({ name, doc: entry.doc, ...argObject(fields), result: `Page<${list.row}>` });
+      continue;
+    }
     fns.push({ name, doc: entry.doc, ...argObject(fields), result: e.output(field.type, root.selectionSet) });
   }
   return { emitter: e, fns };
