@@ -6,7 +6,7 @@ import { Kind, OperationTypeNode, parse } from 'graphql';
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
 import { AGENT_MUTATIONS, AGENT_READS, DENIED_ARGS, type ReadEntry } from './agent-ops.ts';
 import { agentNameProblem } from '../lib/names.ts';
-import { DEFAULT_FEED_MAX, DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
+import { DEFAULT_FEED_MAX, DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageOffset, pageSize, SHAPES, toPage } from './shapes.ts';
 
 export interface ClientOptions {
   /** Your agent name: recorded on every write (caller.by). The names "owner" and "owner, by comment" are refused. */
@@ -230,11 +230,12 @@ export function bind(o: ClientOptions): Record<string, unknown> {
       const a0 = defined(args);
       const a = o.project !== undefined && a0['project'] === undefined && list.args['project'] !== undefined ? { ...a0, project: o.project } : a0;
       const size = list.one !== undefined ? 1 : pageSize(a['limit'], list.feed === true ? feedLimits : limits); // before anything is sent: a bad limit costs no read
+      const offset = list.one !== undefined ? 0 : pageOffset(a['offset']);
       const shape = SHAPES[list.shape];
       if (!shape) throw new Error(`the read ${name} names the shape "${list.shape}", which does not exist`);
       const data = await read(entry.document, Object.fromEntries(Object.entries(a).filter(([k]) => declared.has(k))), root, entry.waitMs);
       const rows = shape(data, a);
-      if (list.one === undefined) return toPage(rows, size);
+      if (list.one === undefined) return toPage(rows, size, offset);
       if (rows.length === 0) throw new TrackerRefused('NOT_FOUND', `no ${list.one} ${String(a['id'] ?? '')}`.trim(), applied);
       return rows[0];
     };

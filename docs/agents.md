@@ -50,7 +50,7 @@ Add the commit contract to the repository so every commit is checked: the `commi
 
 An agent host that speaks MCP can use the same operations without a shell: see [MCP](mcp.md). Give the agent the same brief; it replaces the commands with the `search`, `read` and `write` tools.
 
-Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`, `doctor`): `read` with `{ "op": "listBugs", "args": { "open": true, "limit": 10 } }` is `dragsilk list bugs --open`. Check `more` before you assume the page is the whole list.
+Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`, `doctor`): `read` with `{ "op": "listBugs", "args": { "open": true, "limit": 10 } }` is `dragsilk list bugs --open`. Check `more` before you assume the page is the whole list, and read the next page with `offset` set to `nextOffset`.
 
 If several agents share one MCP entry (subagents of one host session), each one gives its own name in `agent` on every `write` and `execute`; without it the write is recorded as the entry's name. A name that starts with `owner` is refused ([MCP](mcp.md#the-agent-name-of-one-call)).
 

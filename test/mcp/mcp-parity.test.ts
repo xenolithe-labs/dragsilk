@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { AGENT_READS } from '../../src/client/agent-ops.ts';
-import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from '../../src/client/shapes.ts';
+import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageOffset, pageSize, SHAPES, toPage } from '../../src/client/shapes.ts';
 import { agentNameProblem } from '../../src/client/runtime.ts';
 import { tracker } from '../../src/client/tracker.gen.ts';
 import { programRunner } from '../../src/mcp/execute.ts';
@@ -44,9 +44,9 @@ const readRefused = (home: string): unknown[] => lines(join(home, 'outbox', 'ref
 
 describe('I-151: the list shapes without a server', () => {
   it('a page is cut to the limit, says how many there were, and says whether more are left', () => {
-    expect(toPage([1, 2, 3], 2)).toEqual({ rows: [1, 2], total: 3, more: true });
-    expect(toPage([1, 2], 2)).toEqual({ rows: [1, 2], total: 2, more: false });
-    expect(toPage([], 5)).toEqual({ rows: [], total: 0, more: false });
+    expect(toPage([1, 2, 3], 2)).toEqual({ rows: [1, 2], total: 3, more: true, nextOffset: 2 });
+    expect(toPage([1, 2], 2)).toEqual({ rows: [1, 2], total: 2, more: false, nextOffset: null });
+    expect(toPage([], 5)).toEqual({ rows: [], total: 0, more: false, nextOffset: null });
   });
 
   it('the size is the default, or the limit cut to the ceiling; a limit that is not a whole number from 1 is refused', () => {
@@ -58,6 +58,25 @@ describe('I-151: the list shapes without a server', () => {
     expect(pageSize(5000, l)).toBe(100);
     expect(pageSize(undefined, { listDefault: 50, listMax: 20 })).toBe(20);
     for (const bad of [0, -1, 1.5, '5', NaN]) expect(() => pageSize(bad, l)).toThrow(/limit must be a whole number from 1/);
+  });
+
+  it('pages from offset 0, each at the nextOffset of the one before, reach 150 rows without loss or repeat; a bad offset is refused', () => {
+    const all = Array.from({ length: 150 }, (_, i) => i);
+    const seen: number[] = [];
+    let offset: number | null = 0;
+    let pages = 0;
+    while (offset !== null) {
+      const p: ReturnType<typeof toPage<number>> = toPage(all, 40, offset);
+      expect(p.total).toBe(150);
+      seen.push(...p.rows);
+      offset = p.nextOffset;
+      pages += 1;
+    }
+    expect(pages).toBe(4);
+    expect(seen).toEqual(all);
+    expect(toPage(all, 40, 160)).toEqual({ rows: [], total: 150, more: false, nextOffset: null });
+    for (const bad of [-1, 1.5, '1', NaN]) expect(() => pageOffset(bad)).toThrow(/offset must be a whole number from 0/);
+    expect(pageOffset(undefined)).toBe(0);
   });
 
   it('every list read of the table names a shape that exists', () => {
@@ -85,9 +104,11 @@ describe('I-151: the list shapes without a server', () => {
     expect(() => SHAPES['decisions']!(ds, { turn: 'both' })).toThrow(/turn "both" is not one of/);
   });
 
-  it('items filter by release (the full id or its version) and by initiative (none = in no initiative)', () => {
+  it('items filter by release (the full id, or a version of the project) and by initiative (none = in no initiative)', () => {
     const board = [{ release: { id: 'p@1.0' }, entries: [{ items: [{ id: 'I-001', title: 't', status: 'planned', release: 'p@1.0', initiative: 'P-001' }, { id: 'I-002', title: 'u', status: 'planned', release: 'p@1.0', initiative: null }] }] }];
-    expect(SHAPES['items']!(board, { release: '1.0' })).toHaveLength(2);
+    expect(SHAPES['items']!(board, { release: '1.0', project: 'p' })).toHaveLength(2);
+    expect(SHAPES['items']!(board, { release: '1.0' })).toEqual([]); // a bare version means nothing without a project, as on the command line
+    expect(SHAPES['items']!(board, { release: '1.0', project: 'q' })).toEqual([]);
     expect(SHAPES['items']!(board, { release: 'p@1.0', initiative: 'none' })).toEqual([{ id: 'I-002', title: 'u', status: 'planned', release: 'p@1.0', initiative: null }]);
     expect(SHAPES['items']!(board, { release: '2.0' })).toEqual([]);
   });
@@ -152,8 +173,8 @@ describe('the MCP server against a real tracker server: parity with the command 
   describe('I-151: lists', () => {
     it('search finds the lists by words, and says what a page is', async () => {
       const r = text(await mcp.callTool({ name: 'search', arguments: { query: 'bugs list severity' } }));
-      expect(r).toMatch(/^read listBugs \{ severity\?: string; open\?: boolean; limit\?: number \} -> Page<\{ id: string;/m);
-      expect(r).toMatch(/interface Page<R> \{ rows: R\[\]; total: number; more: boolean \}/);
+      expect(r).toMatch(/^read listBugs \{ severity\?: string; open\?: boolean; limit\?: number; offset\?: number \} -> Page<\{ id: string;/m);
+      expect(r).toMatch(/interface Page<R> \{ rows: R\[\]; total: number; more: boolean; nextOffset: number \| null \}/);
     });
 
     it('listWork answers the work items by id, with the release and the item each builds, and filters by state', async () => {
@@ -178,7 +199,7 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(rel.rows.map((r: { id: string }) => r.id)).toEqual(['0.7.1', '0.8.0', 'backlog']);
       expect(rel.more).toBe(true); // listMax is 4 here: the fourth release (later) is a fourth row, the page is 3
       expect(rel.rows[1]).toMatchObject({ place: 2, id: '0.8.0', kind: 'release', status: 'in-progress', items: 1, work: 1 });
-      expect((await read(mcp, 'listInitiatives')).json).toEqual({ rows: [], total: 0, more: false });
+      expect((await read(mcp, 'listInitiatives')).json).toEqual({ rows: [], total: 0, more: false, nextOffset: null });
       expect((await read(mcp, 'listFeatures')).json).toMatchObject({ rows: [], more: false });
     });
 
@@ -803,7 +824,7 @@ describe('the MCP server against a real tracker server: parity with the command 
         if (p.rows.length === 0) break;
         expect((await write(mcp, 'acknowledge', { ownerNs: p.rows.map((r) => r.n) })).isError).toBeFalsy();
       }
-      expect(await feedPage(mcp)).toEqual({ rows: [], total: 0, more: false });
+      expect(await feedPage(mcp)).toEqual({ rows: [], total: 0, more: false, nextOffset: null });
       // the owner changes three things in the page
       await must(g, 'editItem', { id: 'I-002', title: 'Idea, renamed by the owner' });
       await must(g, 'editItem', { id: 'I-002', description: 'The owner wrote why.' });
@@ -900,7 +921,7 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect(f.total).toBe(1);
         expect(f.rows[0]!.summary).toContain('I-002');
         expect((await write(c, 'acknowledge', { ownerNs: [f.rows[0]!.n] })).json.message).toBe('acknowledged 1 change');
-        expect((await read(c, 'feed')).json).toEqual({ rows: [], total: 0, more: false });
+        expect((await read(c, 'feed')).json).toEqual({ rows: [], total: 0, more: false, nextOffset: null });
       } finally {
         await c.close();
       }

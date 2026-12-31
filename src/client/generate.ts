@@ -174,8 +174,8 @@ export function collect(schema: GraphQLSchema): { emitter: Emitter; fns: Fn[] } 
         fns.push({ name, doc: entry.doc, ...argObject(fields), result: list.row }); // one record, not a page
         continue;
       }
-      fields.push({ name: 'limit', type: 'number', required: false });
-      e.named.set('Page', 'export interface Page<R> { rows: R[]; total: number; more: boolean }');
+      fields.push({ name: 'limit', type: 'number', required: false }, { name: 'offset', type: 'number', required: false });
+      e.named.set('Page', 'export interface Page<R> { rows: R[]; total: number; more: boolean; nextOffset: number | null }');
       fns.push({ name, doc: entry.doc, ...argObject(fields), result: `Page<${list.row}>` });
       continue;
     }

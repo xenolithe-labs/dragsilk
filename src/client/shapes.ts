@@ -4,11 +4,12 @@
 // read, and cuts the rows to the limit.
 import { inProjectOf, qualifyReleaseIn } from '../lib/project-scope.ts';
 
-/** One page of a list: at most `limit` rows, how many there were, and whether more are left. */
+/** One page of a list: at most `limit` rows from `offset`, how many there were in all, and where the next page starts (null: this is the last). */
 export interface Page<R> {
   rows: R[];
   total: number;
   more: boolean;
+  nextOffset: number | null;
 }
 
 /** The defaults of the settings mcp_list_default and mcp_list_max (the MCP server passes the operator's values). */
@@ -33,7 +34,17 @@ export function pageSize(limit: unknown, l: ListLimits): number {
   return Math.min(limit, l.listMax);
 }
 
-export const toPage = <R>(all: R[], size: number): Page<R> => ({ rows: all.slice(0, size), total: all.length, more: all.length > size });
+/** `offset`: a whole number from 0 (default 0): the rows before it are skipped. The order of `all` is stable (see each shape), so pages from 0 on, each at the `nextOffset` of the one before, reach every row once. */
+export function pageOffset(offset: unknown): number {
+  if (offset === undefined || offset === null) return 0;
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) throw new Error('offset must be a whole number from 0');
+  return offset;
+}
+
+export const toPage = <R>(all: R[], size: number, offset = 0): Page<R> => {
+  const end = offset + size;
+  return { rows: all.slice(offset, end), total: all.length, more: all.length > end, nextOffset: all.length > end ? end : null };
+};
 
 const text = (a: Args, name: string): string | undefined => {
   const v = a[name];

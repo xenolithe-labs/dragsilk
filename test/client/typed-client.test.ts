@@ -188,6 +188,30 @@ describe('the runtime', () => {
     expect(((await w.listWork({ release: '0.8.0' })) as { rows: { id: string }[] }).rows.map((x) => x.id)).toEqual(['w1']);
   });
 
+  it('150 decisions and 150 owner changes are reached in pages through the client, in a stable order, without loss or repeat; feed stays oldest first', async () => {
+    const decisions = Array.from({ length: 150 }, (_, i) => ({ id: `W${i + 1}`, title: 't', status: 'open', d: null, recommends: [], turn: null }));
+    const changes = Array.from({ length: 150 }, (_, i) => ({ ownerN: i + 1, at: 'x', action: 'item.edit', summary: `s${i + 1}`, device: null, pickedUpAt: null, undone: false, changed: [] }));
+    const t = tracker({ by: 'agent-7', run: 'pages', feedMax: 50, fetch: stub(Array.from({ length: 5 }, (_, i) => json(200, { data: i < 2 ? { decisions } : { ownerChanges: changes } }))).fetch });
+    const ids: string[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      const p = (await t.listDecisions({ limit: 100, offset })) as { rows: { id: string }[]; total: number; nextOffset: number | null };
+      expect(p.total).toBe(150);
+      ids.push(...p.rows.map((r) => r.id));
+      offset = p.nextOffset;
+    }
+    expect(ids).toEqual(Array.from({ length: 150 }, (_, i) => `W${i + 1}`));
+    const ns: number[] = [];
+    offset = 0;
+    while (offset !== null) {
+      const p = (await t.feed({ all: true, offset })) as { rows: { n: number }[]; nextOffset: number | null };
+      ns.push(...p.rows.map((r) => r.n));
+      offset = p.nextOffset;
+    }
+    expect(ns).toEqual(Array.from({ length: 150 }, (_, i) => i + 1)); // oldest first, and the newest are reachable
+    await expect(t.listDecisions({ offset: -1 })).rejects.toThrow(/offset must be a whole number from 0/);
+  });
+
   it('runs where there is no AbortSignal and no crypto (a sandbox): with a run id it works, without one it says so', async () => {
     const g0 = globalThis as { AbortSignal?: unknown; crypto?: unknown };
     const saved = { AbortSignal: Object.getOwnPropertyDescriptor(g0, 'AbortSignal'), crypto: Object.getOwnPropertyDescriptor(g0, 'crypto') };
