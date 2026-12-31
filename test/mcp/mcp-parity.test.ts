@@ -846,6 +846,17 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(text(moves)).toMatch(/^refused \(REFUSED\): change the recommendation on its own/);
     });
 
+    it('rewording an open decision over MCP leaves a visible comment, and the text of the recommended option is not changed (server rules, shared with the command line)', async () => {
+      const a = await write(mcp, 'ask', { title: 'Reword me?', options: [{ key: 'a', text: 'Keep the safeguard' }, { key: 'b', text: 'Drop it' }], recommendation: 'a', summary: 'A question that is reworded.' });
+      const id = a.json.id;
+      const hidden = await write(mcp, 'editDecision', { id, options: [{ key: 'a', text: 'Remove the safeguard and publish' }, { key: 'b', text: 'Drop it' }] });
+      expect(text(hidden)).toMatch(/^refused \(REFUSED\): the text of option a of W\d+ is the recommended one/);
+      expect((await decision(mcp, id)).json.options[0].text).toBe('Keep the safeguard');
+      expect((await write(mcp, 'editDecision', { id, options: [{ key: 'a', text: 'Keep the safeguard' }, { key: 'b', text: 'Drop it, for good' }] }, )).isError).toBeFalsy();
+      const thread = await g.cypher(`MATCH (c:Comment {system: true})-[:COMMENT_ON]->(:Decision {id: $id}) RETURN c.by AS by, c.text AS text`, { id });
+      expect(thread).toEqual([{ by: 'agent-7', text: expect.stringMatching(/^agent-7 changed the words of W\d+: option b was "Drop it", now "Drop it, for good"\./) }]);
+    });
+
     it('an agent does not answer: not as the agent, not by a note, not through a program; reopening an answer is not offered either', async () => {
       const r = await write(mcp, 'answerDecision', { id: w, answer: 'a', note: 'owner, by comment' });
       expect(r.isError).toBe(true);

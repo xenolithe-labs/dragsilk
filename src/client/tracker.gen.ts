@@ -64,7 +64,7 @@ export interface Tracker {
   acknowledge(a?: { ownerNs?: number[]; all?: boolean; note?: string }): Promise<Done>;
   /** Record the D-number of a decision (D672). */
   logDecision(a: { id: string; d: string }): Promise<Done>;
-  /** Change a decision: title, options (the whole list), context. It never moves the recommendation (recommendDecision does). Not reopen. */
+  /** Change a decision: title, options (the whole list), context. It never moves the recommendation (recommendDecision does), and the text of the recommended option is not changed. A changed title or option text leaves a comment the owner sees. Not reopen. */
   editDecision(a: { id: string; title?: string; options?: OptionInput[]; recommendation?: string; context?: string; reopen?: boolean }): Promise<Done>;
   /** Change the recommended option of an open decision, with the reason; the owner gets a comment. */
   recommendDecision(a: { id: string; option: string; why: string }): Promise<Done>;
