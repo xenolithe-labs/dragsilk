@@ -32,7 +32,7 @@ export async function runMcp(o: McpCommand): Promise<void> {
   if (found.base === null || !found.answered) throw new Error(`the tracker is not reachable (${found.reason ?? (o.url !== null ? `nothing answers at ${o.url}` : 'the tracker did not answer')}). Start it with: pnpm start`);
   const base = found.base;
   const run = `mcp-${randomUUID().slice(0, 8)}`;
-  const client = tracker({ by: o.by, url: base, run, ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session) } : {}) });
+  const client = tracker({ by: o.by, url: base, run, ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session, o.by.trim()) } : {}) });
   const server = createMcpServer({ client, maxChars: o.config.mcp_output_max_chars ?? DEFAULT_MCP_OUTPUT_MAX_CHARS, runner: programRunner(o.config) });
   const closed = new Promise<void>((resolve) => {
     server.server.onclose = () => resolve();

@@ -208,6 +208,8 @@ export function render(schema: GraphQLSchema): { ts: string; index: string } {
     '  readonly run: string;',
     '  /** How many writes of this client were applied. */',
     '  readonly applied: number;',
+    '  /** The same program as another agent (a subagent): same run, same count of writes; `name` follows the rules of --agent (a name that starts with "owner" is refused). */',
+    '  as(name: string): Tracker;',
     ...fns.flatMap((f) => [`  /** ${f.doc} */`, `  ${f.name}(${f.params}): Promise<${f.result}>;`]),
     '  /** Any other read document (GraphQL, see GET /api/info); a mutation is refused here. */',
     '  query<T = unknown>(document: string, variables?: Record<string, unknown>): Promise<T>;',

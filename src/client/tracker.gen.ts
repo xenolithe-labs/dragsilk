@@ -18,6 +18,8 @@ export interface Tracker {
   readonly run: string;
   /** How many writes of this client were applied. */
   readonly applied: number;
+  /** The same program as another agent (a subagent): same run, same count of writes; `name` follows the rules of --agent (a name that starts with "owner" is refused). */
+  as(name: string): Tracker;
   /** Claim a work item: the agent name, and the model, branch and worktree it works in. */
   claimWork(a: { id: string; agent: string; model?: string; branch?: string; worktree?: string; lease?: number }): Promise<Done>;
   /** Move a work item to a stage (brief, design, build, review, ...); state and who it waits on are optional. */

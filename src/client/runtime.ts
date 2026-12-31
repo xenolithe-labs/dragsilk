@@ -58,6 +58,19 @@ export class TrackerFault extends Error {
 
 const REFUSALS = new Set(['BAD_INPUT', 'NOT_FOUND', 'REFUSED', 'TOO_LARGE', 'BAD_REQUEST']);
 const OWNER_NAMES = new Set(['owner', 'owner, by comment']);
+const OWNER_NAME_RE = /^\s*owner/i; // src/lib/names.ts looksLikeOwner (this file imports nothing that is not plain)
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Why `name` is not an agent name, or null: the rules of `--agent` and of the server (1 to 120 characters, none of them a
+ * control character, and a name that starts with "owner" is the owner's own). `as(name)` and the MCP tools use it.
+ */
+export function agentNameProblem(name: unknown): string | null {
+  if (typeof name !== 'string' || name.trim() === '') return 'the agent name is empty: give your own agent name';
+  if (name.trim().length > 120 || CONTROL_RE.test(name)) return 'the agent name must be 1 to 120 plain characters';
+  if (OWNER_NAME_RE.test(name)) return 'an agent name must not start with "owner": that name is the owner\'s own. Use your own agent name (for example the work slug\'s agent).';
+  return null;
+}
 
 /** The root field of a one-field document: the first name after the first `{`. */
 export const rootField = (document: string): string => /\{\s*([A-Za-z_]\w*)/.exec(document)?.[1] ?? '';
@@ -72,9 +85,9 @@ function newRun(): string {
 
 /** A function per name of the agent table. The generated tracker() gives it its type. */
 export function bind(o: ClientOptions): Record<string, unknown> {
-  const by = typeof o.by === 'string' ? o.by.trim() : '';
-  if (!by) throw new Error('tracker({ by }): say who is calling (your agent name)');
-  if (OWNER_NAMES.has(by.toLowerCase())) throw new Error(`"${by}" is the owner's name. Use your own agent name.`);
+  const entryBy = typeof o.by === 'string' ? o.by.trim() : '';
+  if (!entryBy) throw new Error('tracker({ by }): say who is calling (your agent name)');
+  if (OWNER_NAMES.has(entryBy.toLowerCase())) throw new Error(`"${entryBy}" is the owner's name. Use your own agent name.`);
   const base = (o.url ?? 'http://127.0.0.1:4600').replace(/\/+$/, '');
   const run = o.run ?? newRun();
   const waitMs = o.waitMs ?? 5000;
@@ -106,7 +119,7 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     return { status: res.status, body };
   }
 
-  async function write(name: string, args: Record<string, unknown> | undefined): Promise<DoneOut> {
+  async function write(by: string, name: string, args: Record<string, unknown> | undefined): Promise<DoneOut> {
     const variables = defined(args);
     for (const [k, why] of Object.entries(DENIED_ARGS[name] ?? {})) {
       if (Object.hasOwn(variables, k)) throw new TrackerRefused('REFUSED', `${name}: the argument ${k} is not offered to agents (${why})`, applied);
@@ -137,13 +150,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     return root === null ? o.data : o.data[root];
   }
 
-  const api: Record<string, unknown> = {
-    get run() {
-      return run;
-    },
-    get applied() {
-      return applied;
-    },
+  // the reads do not depend on who calls: made once, shared by every client of this program
+  const reads: Record<string, unknown> = {
     query: (document: string, variables?: Record<string, unknown>) => {
       if (/^\s*(mutation|subscription)\b/.test(document.replace(/#[^\n]*/g, ''))) {
         return Promise.reject(new TrackerRefused('BAD_INPUT', 'query() is for reads; a write is one of the named functions', applied));
@@ -151,18 +159,17 @@ export function bind(o: ClientOptions): Record<string, unknown> {
       return read(document, variables, null);
     },
   };
-  for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(name, args);
   const limits = { listDefault: o.listDefault ?? DEFAULT_LIST_DEFAULT, listMax: o.listMax ?? DEFAULT_LIST_MAX };
   for (const [name, entry] of Object.entries(AGENT_READS) as [string, ReadEntry][]) {
     const root = rootField(entry.document);
     const { list } = entry;
     if (!list) {
-      api[name] = (args?: Record<string, unknown>) => read(entry.document, args, root, entry.waitMs);
+      reads[name] = (args?: Record<string, unknown>) => read(entry.document, args, root, entry.waitMs);
       continue;
     }
     // a list read: only the variables its document declares go to the server; the filters and the limit are applied here
     const declared = new Set([...entry.document.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1]!));
-    api[name] = async (args?: Record<string, unknown>) => {
+    reads[name] = async (args?: Record<string, unknown>) => {
       const a = defined(args);
       const size = pageSize(a['limit'], limits); // before anything is sent: a bad limit costs no read
       const shape = SHAPES[list.shape];
@@ -171,5 +178,28 @@ export function bind(o: ClientOptions): Record<string, unknown> {
       return toPage(shape(data, a), size);
     };
   }
-  return api;
+  // one client per agent name, all of them one program: the run, the numbering of the writes and the count of the applied writes are shared
+  const clients = new Map<string, Record<string, unknown>>();
+  function clientFor(by: string): Record<string, unknown> {
+    const have = clients.get(by);
+    if (have) return have;
+    const api: Record<string, unknown> = {
+      get run() {
+        return run;
+      },
+      get applied() {
+        return applied;
+      },
+      ...reads,
+      as: (name: string) => {
+        const why = agentNameProblem(name);
+        if (why !== null) throw new Error(why);
+        return clientFor(name.trim());
+      },
+    };
+    for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(by, name, args);
+    clients.set(by, api);
+    return api;
+  }
+  return clientFor(entryBy);
 }

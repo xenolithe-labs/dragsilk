@@ -7,6 +7,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 ### Added
 
 - MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page. `listReady` is `dragsilk ready`.
+- MCP: `write` and `execute` take an optional `agent`, the name of one call, so that subagents of one host session are told apart. The name follows the rules of `--agent`; a call as another name than the entry's goes into a session of its own under the host's.
 - MCP: the writes of the lead agent, with the same rules as the command line: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setInitiativeRepoSlug`, `setWorkOwed`. `editItem` refuses `release`: moving an item to another release stays the owner's.
 
 ## 0.1.0 (unreleased)

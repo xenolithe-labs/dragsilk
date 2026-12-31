@@ -18,10 +18,25 @@ dragsilk mcp: serving on stdio as my-agent (run mcp-82475a05); tracker at http:/
 
 | Flag | Meaning |
 | --- | --- |
-| `--agent <name>` | The name every write is recorded with. Else `DRAGSILK_BY`, else `agent`. Use the agent's own name: a name that starts with `owner` is refused (`"owner" is the owner's name. Use your own agent name.`). |
+| `--agent <name>` | The name every write is recorded with, unless a call gives its own (see [the agent name of one call](#the-agent-name-of-one-call)). Else `DRAGSILK_BY`, else `agent`. Use the agent's own name: a name that starts with `owner` is refused (`"owner" is the owner's name. Use your own agent name.`). |
 | `--session <id>` | Ties the writes to one agent session (1 to 128 letters, digits and `. _ : -`). Else `DRAGSILK_SESSION`. See [sessions and leases](protocol.md#sessions-and-leases). |
 
 It finds the server the way `dragsilk` does: `DRAGSILK_URL`, else the server of your own data home on port 4600 to 4610. It uses `DRAGSILK_HOME` to know which data home that is, so set it in the client's entry if you do not use the default.
+
+### The agent name of one call
+
+Several agents of one host session (subagents) can share one `dragsilk mcp` process. Without more, every write is recorded as the `--agent` name of the entry, and they cannot be told apart. `write` and `execute` take an optional `agent`: your own name for that call.
+
+```json
+{ "name": "write", "arguments": { "op": "addNote", "args": { "id": "login-page", "section": "log", "text": "form done" }, "agent": "builder-2" } }
+```
+
+- The name follows the rules of `--agent`: 1 to 120 characters, none of them a control character, and a name that starts with `owner` (any case, after spaces) is refused before anything is sent: `agent: an agent name must not start with "owner": ...`. Without `agent` the write is recorded as the entry's name.
+- It is a name you give, not a proof: nothing checks that an agent is the one it says it is, on the command line (`--agent`) or here. Do not give two agents one name.
+- `claimWork` is made as the agent that claims, as `dragsilk claim --agent` is: the call is recorded as `args.agent`, and an `agent` that names someone else is refused. Its lease belongs to that agent.
+- A program in `execute` runs as the `agent` of its call, all of it. It cannot change the name inside the program (`tracker.as` is not offered to it).
+- **Both names are on the record.** A session is one run of one agent, so a call as another name than the entry's goes into a session of its own under the host's: with `--session host-1`, a write as `builder-2` is in the session `host-1.builder-2`, which belongs to the agent `builder-2` (characters a session id may not hold become `-`). Writes of the entry's own name stay in `host-1`. Without `--session` there is no session and the name alone is recorded. The leases of a claim are the session's, so each subagent holds its own.
+- Reads (`read`, `context`, `search`) are not recorded and take no `agent`.
 
 ## Add it to your agent's configuration
 
@@ -66,7 +81,7 @@ The server offers four tools (five with `execute`), kept small on purpose so tha
 | `context` | The bounded read of one record (work item, item, bug, decision, initiative, release, research): its summary and its ranked neighbours as text, never longer than `budget` characters. |
 | `execute` | Only when `mcp_execute_enabled` is `true` (off by default): runs one JavaScript program in a sandbox, where `await tracker.<operation>(args)` calls the operations `search` finds. No network, files, processes or modules; time, memory and output are limited. |
 | `read` | Runs one **read** operation by name, with its arguments. |
-| `write` | Runs one **write** operation by name, with its arguments. Each write is recorded with the agent's name and the owner can undo it. |
+| `write` | Runs one **write** operation by name, with its arguments, and optionally the `agent` name of this call. Each write is recorded with the agent's name and the owner can undo it. |
 
 The list costs about 480 tokens, about 600 with `execute`. `search`, `context` and `read` are marked read-only, so a client can let them run without asking, and ask before each `write`. Calls, as the agent sends them:
 

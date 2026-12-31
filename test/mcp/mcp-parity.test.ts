@@ -9,8 +9,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { AGENT_READS } from '../../src/client/agent-ops.ts';
 import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from '../../src/client/shapes.ts';
+import { agentNameProblem } from '../../src/client/runtime.ts';
 import { tracker } from '../../src/client/tracker.gen.ts';
 import { programRunner } from '../../src/mcp/execute.ts';
+import { sessionFor, withSession } from '../../src/mcp/session.ts';
 import { createMcpServer, type McpOptions } from '../../src/mcp/server.ts';
 import { cleanup, startTestServer, TRACK, type TestServer } from '../helpers.ts';
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
@@ -333,6 +335,109 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect((await history(a.json.id)).map((h) => h.by)).toEqual(['agent-10', 'agent-10']);
         const refused = await write(c, 'editItem', { id: a.json.id, release: '0.8.0' });
         expect(text(refused)).toMatch(/^refused \(REFUSED\): editItem: the argument release/);
+      } finally {
+        await c.close();
+      }
+    });
+  });
+  describe('I-153: the agent name of one call', () => {
+    const by = async (id: string): Promise<string[]> => (await history(id)).filter((h) => h.action !== 'work.new').map((h) => h.by);
+    let sent = 0;
+    let host: Client;
+    let hostExec: Client;
+    beforeAll(async () => {
+      await must(g, 'newWork', { id: 'names-work', title: 'Work for the names', release: '0.8.0' }, 'orchestrator');
+      const counting = ((input: string | URL | Request, init?: RequestInit) => {
+        sent += 1;
+        return fetch(input, init);
+      }) as typeof fetch;
+      // the host's one entry, with a session of the host, as `dragsilk mcp --agent host-agent --session host-s1` builds it
+      const client = tracker({ by: 'host-agent', url: S.url, run: 'names', fetch: withSession(counting, S.url, 'host-s1', 'host-agent') });
+      host = await connect({ client, runner: programRunner({ mcp_execute_enabled: true }) });
+      hostExec = host;
+    });
+    afterAll(async () => host?.close());
+
+    it('the rules of --agent: 1 to 120 plain characters, and a name that starts with owner is refused', () => {
+      expect(agentNameProblem('sub-1')).toBeNull();
+      expect(agentNameProblem('a'.repeat(120))).toBeNull();
+      for (const bad of ['', '   ', 'a'.repeat(121), 'two\nlines', 'owner', 'Owner-bot', '  owner, by comment', 42]) expect(agentNameProblem(bad), String(bad)).toMatch(/agent name/);
+    });
+
+    it('a subagent gets a session under the host\'s, one per name; the entry\'s own name keeps the host\'s session', () => {
+      expect(sessionFor('host-s1', 'host-agent', 'host-agent')).toBe('host-s1');
+      expect(sessionFor('host-s1', 'host-agent', 'sub 1/x')).toBe('host-s1.sub-1-x');
+      expect(sessionFor('host-s1', 'host-agent', '*').length).toBeGreaterThan(8);
+      expect(sessionFor('s'.repeat(128), 'a', 'b')).toHaveLength(128);
+    });
+
+    it('without agent the write is recorded as the entry; with agent, as that name; both numbered in the one run of the entry', async () => {
+      const a = await write(host, 'addNote', { id: 'names-work', section: 'log', text: 'as the entry' });
+      expect(a.isError).toBeFalsy();
+      const r = (await host.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'as a subagent' }, agent: 'sub-1' } })) as Text;
+      expect(r.isError).toBeFalsy();
+      const h = await tracker({ by: 'reader', url: S.url, run: 'reader-names' }).query<{ history: { by: string; clientKey: string | null; action: string }[] }>('query($id: ID!) { history(id: $id) { by clientKey action } }', { id: 'names-work' });
+      expect(h.history.filter((c) => c.clientKey?.startsWith('names/')).map((c) => [c.by, c.clientKey])).toEqual([['sub-1', 'names/2'], ['host-agent', 'names/1']]);
+    });
+
+    it('records both: the change is in a session of the subagent whose id starts with the host\'s', async () => {
+      const rows = await g.cypher(
+        `MATCH (c:Change)-[:IN_SESSION]->(s:Session)-[:SESSION_OF]->(a:Agent) WHERE c.summary CONTAINS 'names-work' RETURN DISTINCT s.id AS session, a.id AS agent ORDER BY session`,
+      );
+      expect(rows).toEqual([{ session: 'host-s1', agent: 'host-agent' }, { session: 'host-s1.sub-1', agent: 'sub-1' }]);
+    });
+
+    it('a name the rules refuse is refused before anything is sent, through write and through execute', async () => {
+      const before = sent;
+      for (const bad of ['owner', 'Owner-bot', ' owner, by comment', 'x'.repeat(121), 'a\u0007b']) {
+        const r = (await host.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'x' }, agent: bad } })) as Text;
+        expect(r.isError, bad).toBe(true);
+        expect(text(r), bad).toMatch(/^agent: .*agent name.*Nothing was sent\.$/);
+        const e = (await host.callTool({ name: 'execute', arguments: { code: 'return 1;', agent: bad } })) as Text;
+        expect(e.isError, bad).toBe(true);
+        expect(text(e), bad).toMatch(/^agent: .*agent name/);
+      }
+      expect(sent).toBe(before);
+      expect(await by('names-work')).not.toContain('owner');
+    });
+
+    it('a program runs as the agent of the call; it cannot change the name inside', async () => {
+      const r = text(await hostExec.callTool({ name: 'execute', arguments: { agent: 'sub-2', code: "await tracker.addNote({ id: 'names-work', section: 'log', text: 'from a program' }); return typeof tracker.as;" } }));
+      expect(r).toBe('returned: "undefined"\n[1 write(s) applied]');
+      expect((await history('names-work')).some((c) => c.by === 'sub-2')).toBe(true);
+    });
+
+    it('a claim is made as the agent that claims, as `dragsilk claim --agent` is; two different names are refused', async () => {
+      const bad = (await host.callTool({ name: 'write', arguments: { op: 'claimWork', args: { id: 'names-work', agent: 'sub-3' }, agent: 'sub-4' } })) as Text;
+      expect(bad.isError).toBe(true);
+      expect(text(bad)).toMatch(/^agent "sub-4" is not the agent being claimed \("sub-3"\)/);
+      const ok = await write(host, 'claimWork', { id: 'names-work', agent: 'sub-3', model: 'm', lease: 30 });
+      expect(ok.isError).toBeFalsy();
+      expect((await history('names-work'))[0]!).toMatchObject({ by: 'sub-3', action: 'work.claim' });
+      const lease = await g.cypher(`MATCH (w:Work {id: 'names-work'}) RETURN w.leaseSession AS session`);
+      expect(lease).toEqual([{ session: 'host-s1.sub-3' }]);
+    });
+  });
+
+  describe('I-153: one test through a real `dragsilk mcp` process', () => {
+    it('--agent and --session name the entry; agent on one call names a subagent, recorded under its own session', async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'host-stdio', '--session', 'stdio-s1'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: S.url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: S.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        expect((await write(c, 'addNote', { id: 'names-work', section: 'log', text: 'host over stdio' })).isError).toBeFalsy();
+        const sub = (await c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'sub over stdio' }, agent: 'stdio-sub' } })) as Text;
+        expect(sub.isError).toBeFalsy();
+        const owner = (await c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'x' }, agent: 'owner' } })) as Text;
+        expect(text(owner)).toMatch(/^agent: an agent name must not start with "owner"/);
+        const rows = await g.cypher(`MATCH (c:Change)-[:IN_SESSION]->(s:Session)-[:SESSION_OF]->(a:Agent) WHERE s.id STARTS WITH 'stdio-s1' RETURN DISTINCT s.id AS session, a.id AS agent ORDER BY session`);
+        expect(rows).toEqual([{ session: 'stdio-s1', agent: 'host-stdio' }, { session: 'stdio-s1.stdio-sub', agent: 'stdio-sub' }]);
+        expect(((await history('names-work')) as { by: string }[]).slice(0, 2).map((h) => h.by)).toEqual(['stdio-sub', 'host-stdio']);
       } finally {
         await c.close();
       }
