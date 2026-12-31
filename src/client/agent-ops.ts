@@ -28,6 +28,7 @@ export const AGENT_MUTATIONS = {
   addDependency: 'Work `id` depends on work `on` (no cycles).',
   removeDependency: 'Take a dependency between two work items away.',
   renewLease: 'Extend the lease of a work item you hold.',
+  acknowledge: 'Acknowledge owner changes you read in feed, by their numbers (ownerNs). The owner can no longer undo them. All is not offered.',
   newWork: 'Make a work item: id (the slug), title, summary, and the item it builds (item, or from a bug or an item).',
   addItem: 'Add an item to an open release: title, release (its full id), summary; description and context are optional. Answers the new id (I-...).',
   editItem: 'Change an item: title, description, status (planned | in-progress | done | dropped). Not its release: the owner moves items.',
@@ -47,6 +48,7 @@ export const AGENT_MUTATIONS = {
  */
 export const DENIED_ARGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   editItem: { release: 'moving an item to another release is the owner\'s: ask with dragsilk ask' },
+  acknowledge: { all: 'the feed is a bounded page: acknowledge the numbers you read' },
 };
 
 /**
@@ -56,7 +58,6 @@ export const DENIED_ARGS: Readonly<Record<string, Readonly<Record<string, string
 export const NOT_FOR_AGENTS = {
   answerDecision: 'owner only',
   logDecision: 'owner only (the D-number of an answer)',
-  acknowledge: 'the orchestrator picks up owner changes',
   editDecision: 'command line only, the lead agent\'s',
   recommendDecision: 'command line only, the lead agent\'s',
   archive: 'command line only, the lead agent\'s',
@@ -90,9 +91,10 @@ export interface ReadEntry {
    * A list read (I-151). The answer of the document goes through the function `shape` of src/client/shapes.ts, which
    * filters, sorts and flattens it into compact rows; the client then cuts it to `limit` (default and ceiling are the
    * settings mcp_list_default and mcp_list_max) and answers `{ rows, total, more }`. `row` is the TypeScript type of one
-   * row and `args` the filters the shape reads, both shown by search and the generated client.
+   * row and `args` the filters the shape reads, both shown by search and the generated client. `feed`: the page size is the
+   * setting mcp_feed_max. `one`: the read answers the one row (not a page), or NOT_FOUND saying `no <one> <id>`.
    */
-  list?: { shape: string; row: string; args: Record<string, string> };
+  list?: { shape: string; row: string; args: Record<string, string>; feed?: true; one?: string };
   /** How long one call may wait, in milliseconds, when the default of the client is too short (a read that reads git). */
   waitMs?: number;
 }
@@ -127,6 +129,11 @@ export const AGENT_READS = {
     doc: 'The work items, by id: stage, state, release and the item each builds. Filters state, stage, release.',
     document: 'query { works { id title stage state waitingOn release { id } inRelease { id } builds { id } } }',
     list: { shape: 'work', row: '{ id: string; title: string; stage: string; state: string; waitingOn: string | null; release: string | null; item: string | null }', args: { state: 'string', stage: 'string', release: 'string' } },
+  },
+  feed: {
+    doc: "What the owner changed since your last acknowledgement (dragsilk feed), oldest first, one page: n is the number acknowledge takes. Filters all (true: also the acknowledged), for (decision | comment), about (a record id). Poll it with limit 1 and read total: it never blocks.",
+    document: 'query($all: Boolean) { ownerChanges(all: $all) { ownerN at action summary device pickedUpAt undone changed { __typename ... on Item { id } ... on Work { id } ... on Bug { id } ... on Decision { id } ... on Evidence { id } ... on Release { id } ... on Option { id } ... on Queue { id } ... on Initiative { id } } } }',
+    list: { shape: 'feed', row: '{ n: number; at: string; action: string; summary: string; device: string | null; acknowledged: boolean; undone: boolean; changed: string[] }', args: { for: 'string', about: 'string' }, feed: true },
   },
   listReady: {
     doc: 'The work that can start now (dragsilk ready): queued or running, before merged, held by nobody, every dependency finished.',

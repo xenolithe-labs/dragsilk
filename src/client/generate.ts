@@ -170,6 +170,10 @@ export function collect(schema: GraphQLSchema): { emitter: Emitter; fns: Fn[] } 
     if (list) {
       // a list read: the filters its shape reads, then `limit`; it answers one page of compact rows
       for (const [k, type] of Object.entries(list.args)) if (!fields.some((f) => f.name === k)) fields.push({ name: k, type, required: false });
+      if (list.one !== undefined) {
+        fns.push({ name, doc: entry.doc, ...argObject(fields), result: list.row }); // one record, not a page
+        continue;
+      }
       fields.push({ name: 'limit', type: 'number', required: false });
       e.named.set('Page', 'export interface Page<R> { rows: R[]; total: number; more: boolean }');
       fns.push({ name, doc: entry.doc, ...argObject(fields), result: `Page<${list.row}>` });

@@ -108,7 +108,7 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 
 ### The operations
 
-48 operations: 17 reads and 31 writes, in groups. The names are the ones `search` prints.
+50 operations: 18 reads and 32 writes, in groups. The names are the ones `search` prints.
 
 | Operation | Kind | What it is for |
 | --- | --- | --- |
@@ -121,6 +121,7 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `link` | read | The stable link of a record in the page (`#/work/login-page`). |
 | `listWork`, `listReady`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures` | read | The lists of the command line: see [lists](#lists). |
 | `doctor` | read | What `dragsilk doctor` lists. |
+| `feed` | read | What the owner changed and you have not acknowledged: see [waiting for the owner](#waiting-for-the-owner). |
 | `claimWork` | write | Take a work item: the same as `dragsilk claim`. |
 | `renewLease` | write | Extend your lease. |
 | `setStage` | write | Move a work item to a stage, with a state and who it waits on. |
@@ -143,7 +144,17 @@ An answer longer than `mcp_output_max_chars` (default 8000 characters) is cut, a
 | `setItemInitiative` | write | Put an item in an initiative, or in none (`initiative: null`): `dragsilk item <I-id> --initiative`. |
 | `linkItem`, `unlinkItem` | write | Link an item to a work item, a bug or a decision, or take the link away: `dragsilk link`, `dragsilk unlink`. |
 | `newInitiative`, `editInitiative`, `setInitiativeRepoSlug` | write | `dragsilk new initiative`, `dragsilk initiative <P-id>`. |
+| `acknowledge` | write | Acknowledge owner changes you read in `feed`, by their numbers: `dragsilk ack <n>`. |
 | `setWorkOwed` | write | `dragsilk more-owed`: more is owed on a work item whose commits are merged (or `clear: true`). |
+
+### Waiting for the owner
+
+`dragsilk wait` blocks until the owner answers or changes something. A tool call must return, so over MCP there is no blocking call: the agent host asks, and asks again later.
+
+- `feed` is `dragsilk feed`: the owner's changes that nobody acknowledged yet, **oldest first**, one bounded page (`mcp_feed_max`, default 20; `limit` asks for fewer). A row says its number `n`, `at`, `action`, `summary`, the `device` it was made on, whether it is `acknowledged` and whether the owner `undone` it, and the ids it `changed`. `total` is how many wait; `more` says there are more than the page shows.
+- `all: true` also lists the acknowledged ones. `for` is `decision` or `comment` and `about` is a record id, as `--for` and `--about` of `wait`: `about` matches the records a change touched (a decision asked about a work item is found with `listDecisions`).
+- `acknowledge` is `dragsilk ack <n>...`: give the numbers you read (`ownerNs`). `all` is **not offered** over MCP: the page is bounded, so "all" would acknowledge changes that were never shown. Read, act, acknowledge the numbers, read again until `more` is `false`. An acknowledged change can no longer be undone by the owner; one the owner undid says so in the answer (`#7 was undone by the owner at 14:02: revert what you did for it`).
+- **How a host polls.** Between steps of the work, or on a timer the host owns (a minute or two is plenty), call `read` with `{ "op": "feed", "args": { "limit": 1 } }` and look at `total`: `0` means nothing is waiting, and it costs one small call. When it is above `0`, read the page, do what the changes ask, then `acknowledge`. For one answer, `listDecisions` with `status` (`answered` once the owner answered). Do not poll in a tight loop and do not hold a call open; there is no operation that waits. An agent that wants a real wait runs `dragsilk wait` where it has a shell.
 
 ### Lists
 
@@ -184,6 +195,7 @@ In the settings file (see [settings](settings.md)):
 | `mcp_output_max_chars` | `8000` | The most characters one tool answer holds; a longer one is cut and says so. |
 | `mcp_list_default` | `30` | The rows of a list read that gives no `limit`. |
 | `mcp_list_max` | `100` | The most rows of one list read, whatever `limit` asks for. |
+| `mcp_feed_max` | `20` | The most rows of one `feed` page. |
 | `mcp_execute_enabled` | `false` | `true` offers the `execute` tool. |
 | `sandbox_time_ms` | `5000` | The longest one program may run. |
 | `sandbox_memory_mb` | `32` | The memory one program may use. |

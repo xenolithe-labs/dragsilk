@@ -36,7 +36,7 @@ export async function runMcp(o: McpCommand): Promise<void> {
   const base = found.base;
   const run = `mcp-${randomUUID().slice(0, 8)}`;
   const cli = o.cli;
-  const client = tracker({ by: o.by, url: base, run, ...(cli ? { beforeWrite: () => cli.waitingBehind() } : {}), ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session, o.by.trim()) } : {}) });
+  const client = tracker({ by: o.by, url: base, run, ...(cli ? { beforeWrite: () => cli.waitingBehind() } : {}), ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.config.mcp_feed_max !== undefined ? { feedMax: o.config.mcp_feed_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session, o.by.trim()) } : {}) });
   // a write that finds nobody goes into the outbox of this data home, as `dragsilk` does; the session is the one the write would have had
   const queue = cli
     ? (call: Parameters<NonNullable<McpOptions['queue']>>[0], command: string, why: string | null) =>

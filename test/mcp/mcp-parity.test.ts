@@ -91,12 +91,30 @@ describe('I-151: the list shapes without a server', () => {
   });
 });
 
+describe('I-155: the feed shape without a server', () => {
+  const rows = [
+    { ownerN: 5, at: 'a', action: 'item.edit', summary: 's5', device: null, pickedUpAt: null, undone: false, changed: [{ __typename: 'Item', id: 'I-002' }] },
+    { ownerN: 6, at: 'b', action: 'comment', summary: 's6', device: 'phone', pickedUpAt: '2026-12-31', undone: true, changed: [{ __typename: 'Work', id: 'slice8' }] },
+    { ownerN: 7, at: 'c', action: 'decision.answer', summary: 's7', device: null, pickedUpAt: null, undone: false, changed: [{ __typename: 'Decision', id: 'W9' }, { __typename: 'Option', id: 'W9/a' }] },
+  ];
+  it('the feed keeps the order it is given, with the number to acknowledge; filters by kind (as wait --for) and by record', () => {
+    expect(SHAPES['feed']!(rows, {})[0]).toEqual({ n: 5, at: 'a', action: 'item.edit', summary: 's5', device: null, acknowledged: false, undone: false, changed: ['I-002'] });
+    expect(SHAPES['feed']!(rows, {}).map((r) => (r as { n: number }).n)).toEqual([5, 6, 7]);
+    expect(SHAPES['feed']!(rows, { for: 'comment' }).map((r) => (r as { n: number }).n)).toEqual([6]);
+    expect(SHAPES['feed']!(rows, { for: 'decision' }).map((r) => (r as { n: number }).n)).toEqual([7]);
+    expect(SHAPES['feed']!(rows, { about: 'W9' }).map((r) => (r as { n: number }).n)).toEqual([7]);
+    expect(SHAPES['feed']!(rows, { about: 'I-002' }).map((r) => (r as { n: number }).n)).toEqual([5]);
+    expect(SHAPES['feed']!(rows, { about: 'nothing' })).toEqual([]);
+    expect(() => SHAPES['feed']!(rows, { for: 'anything' })).toThrow(/for "anything" is not one of: decision, comment/);
+  });
+});
+
 describe('the MCP server against a real tracker server: parity with the command line', () => {
   let g: Graph;
   let S: TestServer;
   let mcp: Client;
   let exec: Client;
-  const session = (run: string, extra: Partial<McpOptions> = {}): McpOptions => ({ client: tracker({ by: 'agent-7', url: S.url, run, listDefault: 3, listMax: 4 }), ...extra });
+  const session = (run: string, extra: Partial<McpOptions> = {}): McpOptions => ({ client: tracker({ by: 'agent-7', url: S.url, run, listDefault: 3, listMax: 4, feedMax: 2 }), ...extra });
   const read = async (c: Client, op: string, args: Record<string, unknown> = {}): Promise<Text & { json: any }> => {
     const r = (await c.callTool({ name: 'read', arguments: { op, args } })) as Text;
     return Object.assign(r, { json: r.isError ? null : json(r) });
@@ -610,6 +628,98 @@ describe('the MCP server against a real tracker server: parity with the command 
       } finally {
         await c.close();
         await again?.close();
+      }
+    });
+  });
+  describe('I-155: waiting for the owner, without a call that blocks', () => {
+    const feedPage = async (c: Client, args: Record<string, unknown> = {}): Promise<{ rows: { n: number; action: string; summary: string; acknowledged: boolean; changed: string[] }[]; total: number; more: boolean }> => (await read(c, 'feed', args)).json;
+    let nums: number[] = [];
+
+    it('feed is a read of one bounded page, oldest first; the numbers are what to acknowledge', async () => {
+      // what is waiting from earlier in this file is read and acknowledged first, a page at a time, as an agent host would
+      for (let i = 0; i < 20; i++) {
+        const p = await feedPage(mcp);
+        if (p.rows.length === 0) break;
+        expect((await write(mcp, 'acknowledge', { ownerNs: p.rows.map((r) => r.n) })).isError).toBeFalsy();
+      }
+      expect(await feedPage(mcp)).toEqual({ rows: [], total: 0, more: false });
+      // the owner changes three things in the page
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, renamed by the owner' });
+      await must(g, 'editItem', { id: 'I-002', description: 'The owner wrote why.' });
+      await must(g, 'comment', { id: 'slice8', text: 'Owner: please look at this.' });
+      const p = await feedPage(mcp); // feedMax is 2 in these sessions
+      expect([p.rows.length, p.total, p.more]).toEqual([2, 3, true]);
+      expect(p.rows.map((r) => r.action)).toEqual(['item.edit', 'item.edit']);
+      expect(p.rows[0]).toMatchObject({ acknowledged: false, changed: ['I-002'], summary: expect.stringContaining('I-002') });
+      nums = p.rows.map((r) => r.n);
+      // limit 1 is the cheap poll: total says how many wait
+      expect(await feedPage(mcp, { limit: 1 })).toMatchObject({ total: 3, more: true });
+    });
+
+    it('filters by kind and by record, as wait --for and --about do', async () => {
+      const c = await feedPage(mcp, { for: 'comment' });
+      expect(c.rows.map((r) => [r.action, r.changed])).toEqual([['comment', ['slice8']]]);
+      expect((await feedPage(mcp, { about: 'I-002' })).total).toBe(2);
+      expect((await feedPage(mcp, { about: 'W141' })).total).toBe(0);
+      expect((await feedPage(mcp, { for: 'decision' })).total).toBe(0);
+      const bad = await read(mcp, 'feed', { for: 'everything' });
+      expect(text(bad)).toMatch(/for "everything" is not one of: decision, comment/);
+    });
+
+    it('acknowledge names the changes it read; the rest stay waiting; it is recorded as the agent', async () => {
+      const r = await write(mcp, 'acknowledge', { ownerNs: nums, note: 'read, going on' });
+      expect(r.json.message).toBe('acknowledged 2 changes');
+      const left = await feedPage(mcp);
+      expect([left.rows.length, left.total, left.more]).toEqual([1, 1, false]);
+      expect(left.rows[0]!.action).toBe('comment');
+      // all: every change, the acknowledged ones too, still one page (feedMax is 2 here), oldest first
+      const all = await feedPage(mcp, { all: true, limit: 50 });
+      expect([all.rows.length, all.more, all.total >= 5]).toEqual([2, true, true]);
+      expect(all.rows.every((x) => x.acknowledged)).toBe(true);
+      const again = await write(mcp, 'acknowledge', { ownerNs: nums });
+      expect(again.json.message).toBe('acknowledged 0 changes');
+      const unknown = await write(mcp, 'acknowledge', { ownerNs: [999999] });
+      expect(text(unknown)).toMatch(/^refused \(NOT_FOUND\): no change numbered "999999"/);
+    });
+
+    it('acknowledging all is not offered: the page is bounded, so "all" would acknowledge what was never read', async () => {
+      const r = await write(mcp, 'acknowledge', { all: true });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/^refused \(REFUSED\): acknowledge: the argument all is not offered to agents \(/);
+      expect((await feedPage(mcp)).total).toBe(1);
+    });
+
+    it('a program reads the feed and acknowledges what it read', async () => {
+      const r = text(await exec.callTool({ name: 'execute', arguments: { code: 'const f = await tracker.feed(); await tracker.acknowledge({ ownerNs: f.rows.map((x) => x.n) }); const g = await tracker.feed(); return [f.total, g.total];' } }));
+      expect(r).toBe('returned: [1,0]\n[1 write(s) applied]');
+    });
+
+    it('wait stays on the command line: a blocking call has no place in a tool call', async () => {
+      const r = text(await mcp.callTool({ name: 'search', arguments: { query: 'wait for the owner' } }));
+      expect(r).toMatch(/read feed /);
+      expect(r).not.toMatch(/^(read|write) wait /m);
+    });
+  });
+
+  describe('I-155: one test through a real `dragsilk mcp` process', () => {
+    it('reads the feed over stdio and acknowledges it', async () => {
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, renamed again' });
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'agent-11'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: S.url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: S.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        const f = (await read(c, 'feed')).json as { rows: { n: number; summary: string }[]; total: number };
+        expect(f.total).toBe(1);
+        expect(f.rows[0]!.summary).toContain('I-002');
+        expect((await write(c, 'acknowledge', { ownerNs: [f.rows[0]!.n] })).json.message).toBe('acknowledged 1 change');
+        expect((await read(c, 'feed')).json).toEqual({ rows: [], total: 0, more: false });
+      } finally {
+        await c.close();
       }
     });
   });

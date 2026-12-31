@@ -19,6 +19,9 @@ export interface ListLimits {
   listMax: number;
 }
 
+/** The page of `feed` when the setting mcp_feed_max is not given (the default of that setting). */
+export const DEFAULT_FEED_MAX = 20;
+
 type Args = Record<string, unknown>;
 type Rec = Record<string, unknown>;
 
@@ -135,6 +138,15 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
   features(data) {
     const view = (data ?? {}) as Rec;
     return list(view['domains']).flatMap((d) => list(d['rows'])).map((f) => ({ id: f['id'], domain: f['domain'], status: f['status'], edition: f['edition'], description: f['description'] }));
+  },
+  feed(data, a) {
+    const kind = oneOf(text(a, 'for'), ['decision', 'comment'], 'for');
+    const about = text(a, 'about');
+    const ids = (c: Rec): string[] => list(c['changed']).map((x) => String(x['id']));
+    const isDecision = (c: Rec): boolean => String(c['action']).startsWith('decision.') || list(c['changed']).some((x) => x['__typename'] === 'Decision' || x['__typename'] === 'Option');
+    return list(data)
+      .filter((c) => (kind !== 'decision' || isDecision(c)) && (kind !== 'comment' || c['action'] === 'comment') && (about === undefined || ids(c).some((id) => id === about || id.split('/')[0] === about)))
+      .map((c) => ({ n: c['ownerN'], at: c['at'], action: c['action'], summary: c['summary'], device: (c['device'] as string | null) ?? null, acknowledged: c['pickedUpAt'] !== null && c['pickedUpAt'] !== undefined, undone: c['undone'] === true, changed: ids(c) }));
   },
   doctor(data, a) {
     const n = a['lines'] === undefined || a['lines'] === null ? 5 : a['lines'];

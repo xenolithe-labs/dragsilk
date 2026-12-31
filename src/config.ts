@@ -114,6 +114,8 @@ const LegacyConfigSchema = z.object({
   mcp_list_default: z.number().int().min(1).max(1000).optional(),
   /** `dragsilk mcp`: the most rows of one list read, whatever `limit` asks for (default 100). Limits are settings. */
   mcp_list_max: z.number().int().min(1).max(1000).optional(),
+  /** `dragsilk mcp` (I-155): the most rows of one `feed` page, the owner's changes you have not acknowledged (default 20). */
+  mcp_feed_max: z.number().int().min(1).max(200).optional(),
   /** `dragsilk mcp`: offer the `execute` tool, which runs one agent program in the sandbox (I-135) against the typed client (default false: off until the owner turns it on, CODE-EXECUTION.md 3c). */
   mcp_execute_enabled: z.boolean().optional(),
   /** The sandbox (src/sandbox/limits.ts, limits are settings): the wall time of one program, ms (default 5000). */

@@ -4,7 +4,7 @@
 // behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
 import { AGENT_MUTATIONS, AGENT_READS, DENIED_ARGS, type ReadEntry } from './agent-ops.ts';
-import { DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
+import { DEFAULT_FEED_MAX, DEFAULT_LIST_DEFAULT, DEFAULT_LIST_MAX, pageSize, SHAPES, toPage } from './shapes.ts';
 
 export interface ClientOptions {
   /** Your agent name: recorded on every write (caller.by). The names "owner" and "owner, by comment" are refused. */
@@ -21,6 +21,8 @@ export interface ClientOptions {
   listDefault?: number;
   /** The most rows of a list read, whatever `limit` says (the setting mcp_list_max). Default 100. */
   listMax?: number;
+  /** The most rows of one `feed` page (the setting mcp_feed_max). Default 20. */
+  feedMax?: number;
   /**
    * Asked before every write is sent: a reason (text) means earlier calls are still waiting somewhere and this one must not go
    * first, so it is not sent and fails as unreachable with the reason (the MCP server puts it behind them). null: send it.
@@ -191,6 +193,7 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     },
   };
   const limits = { listDefault: o.listDefault ?? DEFAULT_LIST_DEFAULT, listMax: o.listMax ?? DEFAULT_LIST_MAX };
+  const feedLimits = { listDefault: o.feedMax ?? DEFAULT_FEED_MAX, listMax: o.feedMax ?? DEFAULT_FEED_MAX };
   for (const [name, entry] of Object.entries(AGENT_READS) as [string, ReadEntry][]) {
     const root = rootField(entry.document);
     const { list } = entry;
@@ -202,11 +205,14 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     const declared = new Set([...entry.document.matchAll(/\$(\w+)\s*:/g)].map((m) => m[1]!));
     reads[name] = async (args?: Record<string, unknown>) => {
       const a = defined(args);
-      const size = pageSize(a['limit'], limits); // before anything is sent: a bad limit costs no read
+      const size = list.one !== undefined ? 1 : pageSize(a['limit'], list.feed === true ? feedLimits : limits); // before anything is sent: a bad limit costs no read
       const shape = SHAPES[list.shape];
       if (!shape) throw new Error(`the read ${name} names the shape "${list.shape}", which does not exist`);
       const data = await read(entry.document, Object.fromEntries(Object.entries(a).filter(([k]) => declared.has(k))), root, entry.waitMs);
-      return toPage(shape(data, a), size);
+      const rows = shape(data, a);
+      if (list.one === undefined) return toPage(rows, size);
+      if (rows.length === 0) throw new TrackerRefused('NOT_FOUND', `no ${list.one} ${String(a['id'] ?? '')}`.trim(), applied);
+      return rows[0];
     };
   }
   // one client per agent name, all of them one program: the run, the numbering of the writes and the count of the applied writes are shared
