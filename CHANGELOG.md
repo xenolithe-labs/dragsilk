@@ -25,6 +25,14 @@ First public version.
 - `pnpm secrets:scan <folder>`: the secret net's rules, run over a folder.
 - Documentation: install, project profile, commits, settings, project files, protocol, command reference, health lists, agent brief, MCP, security, known issues.
 
+### Fixed
+
+- Network access now starts on Linux. The network listener bound 0.0.0.0 at the port the computer's own listener holds on 127.0.0.1; macOS allows that, Linux answers EADDRINUSE, so the start stopped with "Port N is already in use". On every platform but macOS (Linux is the one supported) the network listener now listens on each private IPv4 address of the computer, at the same port, and follows address changes every 3 seconds ([known limits](docs/known-limits.md#network-access)). On macOS the listener stays on 0.0.0.0. One tightening on every platform: a connection that came in on the network listener is never the computer's own, even from a loopback alias such as 127.0.0.2 (macOS used to serve that as the computer). Otherwise who counts as the computer did not change: a connection from a loopback address to a loopback address.
+- A device is served only when both its own address and the address it dialled are on a home network (before, only the address dialled was checked, so a device on another network that routed to a home address of the computer got the pairing page). **An installation with a hand-written range narrower than its network may now refuse phones on a neighbouring subnet.** The network status (`lastRefused`) and one line on stderr name the refused network; add it to `home_networks` if it is yours.
+- Virtual bridges, tunnels and VM networks (Docker's `docker0` and `br-…`, libvirt, VPN tunnels, VMware, VirtualBox) are no longer adopted as home networks at the first start, and outside macOS they are not listened on, unless you name them in `home_networks`. A home network saved earlier that is one of them is kept, and the start-up output says so. This covers macOS Internet Sharing and Thunderbolt Bridge too. A container that reaches this computer's loopback (Docker Desktop's `host.docker.internal`) is still served as the computer itself ([known limits](docs/known-limits.md#network-access)).
+- A failure while the addresses are re-read, or an error a listener reports after its start (such as EMFILE), is one line on stderr instead of ending the server.
+- Switching network access off while it is still being switched on now ends with it off.
+
 ### Security
 
 - A foreign `Origin` is refused on every request; the page carries an owner cookie. **This does not stop a program on your computer that fetches the page.** That limit is not fixed ([security](docs/security.md#known-limits), L2).

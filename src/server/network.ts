@@ -1,5 +1,6 @@
-// Where requests may come from. Two rules, both about addresses, both IPv4 only (the server listens on 0.0.0.0, never on
-// :: , so an IPv6 peer cannot connect at all):
+// Where requests may come from. Two rules, both about addresses, both IPv4 only. The network listener is IPv4 (0.0.0.0 on macOS,
+// each private IPv4 address of this computer on every other platform, see `privateIpv4Addresses`) and never on ::, so an IPv6
+// peer cannot connect at all:
 //   * the PEER (who connects) is this computer (127.0.0.0/8) or a private address of the home network
 //     (10/8, 172.16/12, 192.168/16, 169.254/16 link-local). Anyone else is dropped before a byte is read.
 //   * the LOCAL address (which address of this computer was dialled) is loopback or a private one. A public address of this
@@ -77,6 +78,44 @@ export function classifyPeer(remote: string | undefined, local: string | undefin
   return 'refused';
 }
 
+/**
+ * The interfaces that are virtual bridges, tunnels or VM networks of this computer, by name: the one list of them. Node reports no
+ * property that tells a virtual interface from a real one (os.networkInterfaces() gives address, netmask, family, mac, internal,
+ * cidr, scopeid), so the name decides. Their networks are never adopted as home networks, and in the per-address mode they are
+ * not listened on unless the owner names their network in `home_networks` by hand.
+ *   containers:  docker<n>, docker_gwbridge (Swarm), br-<id> (compose), veth*, podman*, nerdctl*, cni*, flannel*, cilium_*, weave,
+ *                kube-bridge
+ *   VMs:         virbr*, vnet<n> (libvirt), lxcbr*, lxdbr*, incusbr* (Incus), vmnet<n> (VMware), vboxnet<n> (VirtualBox),
+ *                bridge<n> (macOS: Thunderbolt Bridge bridge0, Internet Sharing and VM shared networks bridge100)
+ *   tunnels:     tun<n>, tap<n>, utun<n> (macOS), wg* (WireGuard; wg-quick names it after its file, wg-home), ppp<n>, ipsec<n>,
+ *                cscotun* (Cisco AnyConnect), gpd<n> (GlobalProtect), nordlynx (NordVPN), proton<n> (Proton VPN), zt* (ZeroTier),
+ *                tailscale* (Tailscale on Linux)
+ * A bridge the owner made for the home LAN itself (`br0` on a server) is not on the list: `br-` needs the dash, as Docker names them.
+ * A wg-quick interface named after a file that does not start with `wg` (`home`) cannot be told by name.
+ */
+const VIRTUAL_INTERFACE = /^(docker\d|docker_gwbridge|br-|veth|podman|nerdctl|cni|flannel|cilium_|weave|kube-bridge|virbr|vnet\d|lxcbr|lxdbr|incusbr|vmnet\d|vboxnet\d|bridge\d|tun\d|tap\d|utun\d|wg|ppp\d|ipsec\d|cscotun|gpd\d|nordlynx|proton\d|zt|tailscale)/;
+export const isVirtualInterface = (name: string): boolean => VIRTUAL_INTERFACE.test(name);
+
+const isV4 = (i: NetworkInterfaceInfo): boolean => i.family === 'IPv4' || (i.family as unknown) === 4;
+
+/**
+ * The private IPv4 addresses of this computer now (not loopback, not public, no IPv6) where the network listener listens when it
+ * listens on each address (Linux refuses 0.0.0.0 beside 127.0.0.1 on one port): every one of a real interface, and one of a virtual
+ * interface only when `isHome` says its network was named a home network. Another real network's address is listened on; the address
+ * rules refuse its devices per connection.
+ */
+export function privateIpv4Addresses(interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces, isHome: (address: string) => boolean = () => false): string[] {
+  const out: string[] = [];
+  for (const [name, infos] of Object.entries(interfaces())) {
+    for (const i of infos ?? []) {
+      if (!isV4(i) || i.internal || !isPrivateIp(i.address) || out.includes(i.address)) continue;
+      if (isVirtualInterface(name) && !isHome(i.address)) continue;
+      out.push(i.address);
+    }
+  }
+  return out;
+}
+
 /** `Host.Local.:4600` becomes `<host>.local:4600`. null when there is no port or the text is not a host. */
 export function normalizeHost(h: string | undefined): string | null {
   if (!h) return null;
@@ -115,6 +154,10 @@ export interface Iface {
   address: string;
   /** The network it is on, `192.168.68.0/24`. */
   subnet: string;
+  /** The interface's name (`en0`, `docker0`). */
+  name: string;
+  /** A virtual bridge, tunnel or VM network of this computer (isVirtualInterface). */
+  virtual: boolean;
 }
 
 /**
@@ -166,30 +209,54 @@ export class Lan {
     const now = this.deps.now();
     if (!this.addrs || now - this.addrs.at >= ADDRESS_TTL_MS) {
       const list: Iface[] = [];
-      for (const infos of Object.values(this.deps.interfaces())) {
+      for (const [name, infos] of Object.entries(this.deps.interfaces())) {
         for (const i of infos ?? []) {
-          if (!((i.family === 'IPv4' || (i.family as unknown) === 4) && !i.internal && isPrivateIp(i.address)) || list.some((x) => x.address === i.address)) continue;
+          if (!(isV4(i) && !i.internal && isPrivateIp(i.address)) || list.some((x) => x.address === i.address)) continue;
           const bits = (i.cidr ? Number(i.cidr.split('/')[1]) : NaN) || netmaskBits(i.netmask);
           const subnet = subnetOf(i.address, bits);
-          if (subnet) list.push({ address: i.address, subnet });
+          if (subnet) list.push({ address: i.address, subnet, name, virtual: isVirtualInterface(name) });
         }
       }
       // a link-local address (169.254.x.x: no DHCP answer, or a direct cable) goes last: the self-check and the first pairing address are the
-      // one a phone on the home network can reach (it stays in the list for a direct cable)
+      // one a phone on the home network can reach (it stays in the list for a direct cable on a real interface, a USB Ethernet adapter;
+      // macOS Thunderbolt Bridge is bridge0, a virtual interface here: its network counts only when named in home_networks)
       list.sort((a, b) => Number(a.address.startsWith('169.254.')) - Number(b.address.startsWith('169.254.')));
       this.addrs = { at: now, list };
     }
     return this.addrs.list;
   }
 
-  /** The networks this computer is on now (private ones). */
-  currentSubnets(): string[] {
-    return [...new Set(this.interfacesNow().map((i) => i.subnet))];
+  /** Read the addresses again at the next question (the network listener re-read them: both lists stay the same). */
+  invalidate(): void {
+    this.addrs = null;
   }
 
-  /** The private IPv4 addresses of this computer now that are on a home network (all of them when no home list is set). */
+  /** The network of this computer's interface that `address` is on, or null (the refusal notice names a network, not an address). */
+  subnetFor(address: string): string | null {
+    return this.interfacesNow().find((i) => inSubnet(address, i.subnet))?.subnet ?? null;
+  }
+
+  /** The networks this computer is on now (private ones of real interfaces: a virtual bridge or tunnel is not a network it is on). */
+  currentSubnets(): string[] {
+    return [...new Set(this.interfacesNow().filter((i) => !i.virtual).map((i) => i.subnet))];
+  }
+
+  /**
+   * The private IPv4 addresses of this computer now that are on a home network (all of a real interface when no home list is set).
+   * An address of a virtual interface counts only when its network is named in the home list.
+   */
   addresses(): string[] {
-    return this.interfacesNow().filter((i) => this.isHome(i.address)).map((i) => i.address);
+    return this.interfacesNow().filter((i) => (this.home === null ? !i.virtual : this.isHome(i.address))).map((i) => i.address);
+  }
+
+  /** The home networks that hold an address of a virtual interface of this computer, with that interface (the start-up line warns about them). */
+  virtualHomes(): { network: string; iface: string }[] {
+    const out: { network: string; iface: string }[] = [];
+    for (const network of this.home ?? []) {
+      const i = this.interfacesNow().find((x) => x.virtual && inSubnet(x.address, network));
+      if (i) out.push({ network, iface: i.name });
+    }
+    return out;
   }
 
   isHome(address: string): boolean {
