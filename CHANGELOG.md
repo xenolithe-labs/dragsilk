@@ -8,6 +8,8 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 - An agent name is 1 to 120 printable ASCII characters (U+0020 to U+007E) with no space at the start or the end, and a name that starts with `owner` is refused. The server applies it to every caller (`caller.by` of every write, a claim, a line of the outbox), so the command line is held to it too; a look-alike of the owner's name (a Cyrillic letter, a zero-width space, a direction mark, a control character) is refused with the rule named. A name with other characters that worked before is refused now.
 
+- The server's replay of the outbox sets aside a line whose arguments have the wrong type (a refusal of that line, `BAD_REQUEST`, as the HTTP side answers 400) instead of counting it as a fault that holds back every call behind it.
+
 ### Added
 
 - MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page. `listReady` is `dragsilk ready`.

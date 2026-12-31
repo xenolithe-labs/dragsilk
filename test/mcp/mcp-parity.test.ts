@@ -436,6 +436,28 @@ describe('the MCP server against a real tracker server: parity with the command 
       }
     });
 
+    it('a queued line with arguments of the wrong type is a refusal of that line (set aside, reported), not a fault that stops the queue: the good line behind it is applied', async () => {
+      const own = await startTestServer();
+      try {
+        const box = new Outbox(join(own.home, 'outbox'));
+        const line = (clientKey: string, mutation: string, variables: Record<string, unknown>) => ({ v: 1 as const, at: new Date().toISOString(), command: `mcp ${mutation} ${clientKey}`, mutation, variables, by: 'plain-agent', clientKey, home: homeIdOf(own.home) });
+        await box.append([
+          line('types/1', 'acknowledge', { ownerNs: 'x' }),
+          line('types/2', 'setStage', { id: { a: 1 }, stage: 2 }),
+          line('types/3', 'addNote', { id: 'names-work', section: 'log', text: 'the good line behind two bad ones' }),
+        ]);
+        const r = await own.srv.jobs.replayNow();
+        expect(r).toEqual({ sent: 1, refused: 2, left: 0 });
+        expect(box.count()).toBe(0);
+        const refusedLines = readRefused(own.home).filter((l) => (l as { clientKey: string }).clientKey.startsWith('types/')) as { clientKey: string; code: string }[];
+        expect(refusedLines.map((l) => [l.clientKey, l.code])).toEqual([['types/1', 'BAD_REQUEST'], ['types/2', 'BAD_REQUEST']]);
+        const h = await tracker({ by: 'reader', url: own.url, run: 'types-reader' }).history({ id: 'names-work', limit: 3 });
+        expect(h[0]).toMatchObject({ by: 'plain-agent', action: expect.stringContaining('note') });
+      } finally {
+        await own.close();
+      }
+    });
+
     it('a subagent gets a session under the host\'s, one per name; the entry\'s own name keeps the host\'s session', () => {
       expect(sessionFor('host-s1', 'host-agent', 'host-agent')).toBe('host-s1');
       expect(sessionFor('host-s1', 'host-agent', 'sub-1')).toBe('host-s1.sub-1');

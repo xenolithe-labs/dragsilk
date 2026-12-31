@@ -170,6 +170,9 @@ export function startJobs(o: {
       if (errs.some((e) => isDbDown(e) || isAuthRefused(e))) return { kind: 'unreachable', why: "the tracker's database is not reachable" };
       const refusal = errs.find((e) => e.originalError instanceof Refusal || typeof e.extensions?.['code'] === 'string');
       if (refusal) return classify(200, { data: null, errors: [{ message: refusal.message, extensions: { code: refusal.extensions?.['code'] } }] }, name);
+      // the request itself was wrong (a variable of the wrong type, an argument the schema does not have): graphql() answers errors and
+      // no `data` at all, as the HTTP side answers 400. It is this line that is wrong, never a fault of the tracker: set it aside
+      if (errs.length > 0 && r.data === undefined) return classify(400, { errors: [{ message: errs[0]!.message }] }, name);
       if (errs.length > 0) return { kind: 'fault', message: errs[0]!.message };
       return classify(200, { data: r.data }, name);
     },
