@@ -1,5 +1,5 @@
-// Where requests may come from. Two rules, both about addresses, both IPv4 only (the server listens on 0.0.0.0, never on
-// :: , so an IPv6 peer cannot connect at all):
+// Where requests may come from. Two rules, both about addresses, both IPv4 only (the network listener is IPv4: 0.0.0.0 on
+// macOS, each private IPv4 address of this computer elsewhere (`privateIpv4Addresses`), never :: , so an IPv6 peer cannot connect at all):
 //   * the PEER (who connects) is this computer (127.0.0.0/8) or a private address of the home network
 //     (10/8, 172.16/12, 192.168/16, 169.254/16 link-local). Anyone else is dropped before a byte is read.
 //   * the LOCAL address (which address of this computer was dialled) is loopback or a private one. A public address of this
@@ -75,6 +75,21 @@ export function classifyPeer(remote: string | undefined, local: string | undefin
   if (isLoopbackIp(r)) return isLoopbackIp(l) ? 'loopback' : 'refused';
   if (isPrivateIp(r)) return 'lan';
   return 'refused';
+}
+
+/**
+ * Every private IPv4 address of this computer now (not loopback, not public, no IPv6): where the network listener listens when it
+ * listens on each address (Linux refuses 0.0.0.0 beside 127.0.0.1 on one port). A home network is not asked here: the address
+ * rules refuse a device on another network per connection, so a change of the home list needs no new listener.
+ */
+export function privateIpv4Addresses(interfaces: () => NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces): string[] {
+  const out: string[] = [];
+  for (const infos of Object.values(interfaces())) {
+    for (const i of infos ?? []) {
+      if ((i.family === 'IPv4' || (i.family as unknown) === 4) && !i.internal && isPrivateIp(i.address) && !out.includes(i.address)) out.push(i.address);
+    }
+  }
+  return out;
 }
 
 /** `Host.Local.:4600` becomes `<host>.local:4600`. null when there is no port or the text is not a host. */

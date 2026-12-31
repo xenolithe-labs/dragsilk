@@ -25,6 +25,10 @@ First public version.
 - `pnpm secrets:scan <folder>`: the secret net's rules, run over a folder.
 - Documentation: install, project profile, commits, settings, project files, protocol, command reference, health lists, agent brief, MCP, security, known issues.
 
+### Fixed
+
+- Network access now starts on Linux. The network listener bound 0.0.0.0 at the port the computer's own listener holds on 127.0.0.1; macOS allows that, Linux answers EADDRINUSE, so the start stopped with "Port N is already in use". On Linux the network listener now listens on each private IPv4 address of the computer, at the same port, and follows address changes every 3 seconds ([known limits](docs/known-limits.md#network-access)). On macOS the listener stays on 0.0.0.0. One tightening on every platform: a connection that came in on the network listener is never the computer's own, even from a loopback alias such as 127.0.0.2 (macOS used to serve that as the computer). Otherwise who counts as the computer did not change: a connection from a loopback address to a loopback address.
+
 ### Security
 
 - A foreign `Origin` is refused on every request; the page carries an owner cookie. **This does not stop a program on your computer that fetches the page.** That limit is not fixed ([security](docs/security.md#known-limits), L2).

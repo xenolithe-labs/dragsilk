@@ -102,6 +102,7 @@ How it works and what it does not protect against:
 - Attempts to redeem a code are limited to 10 a minute per address.
 - The page is plain http, for a home network only. Anyone who can watch that network's traffic can copy the cookie, and **a paired device acts as the owner**: it can answer decisions. Pair only on a network where every device is yours.
 - On a network that is not a home network the page serves nobody but this computer. The database never listens on the network.
+- The computer's own requests come in on 127.0.0.1. Requests from the network come in on a separate, restricted listener at the same port: on macOS one on all IPv4 addresses, on Linux one on each private IPv4 address of the computer (Linux does not let the two share a port otherwise), followed as the addresses change ([known limits](known-limits.md#network-access)). A request is the computer's own only when it came from a loopback address (127.0.0.0/8) to the computer's own listener; one that came in on the network listener never is, whatever its addresses or headers say. Switching network access off closes the network listener; the computer's own connections stay.
 
 See [security](security.md).
 

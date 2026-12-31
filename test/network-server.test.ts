@@ -3,7 +3,7 @@
 // `Lan` says this computer is 192.168.68.50), so they run on any machine. The ones marked "real LAN address" connect to this
 // this computer's own private address and are skipped, with a message, when it has none. Ports 4603 to 4610 only.
 import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { connect } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NetworkInterfaceInfo } from 'node:os';
@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { exportText } from '../src/ops/export.ts';
 import { qrMatrix, matrixRows } from '../src/lib/qr.ts';
 import { ownerCookieName } from '../src/server/server.ts';
-import { Lan } from '../src/server/network.ts';
+import { Lan, privateIpv4Addresses } from '../src/server/network.ts';
 import { startServer } from '../src/server/server.ts';
 import { networkStartupText } from '../src/server/startup.ts';
 import { openGraph, reset, testNeo, type Graph } from './graph/helper.ts';
@@ -539,12 +539,19 @@ describe('requests that must not redeem or crash', () => {
 });
 
 describe('limits of the network listener', () => {
-  it('only the listener for other devices has a connection cap and a short headers timeout', () => {
-    const lanServer = S.srv.lanServer()!;
-    expect(lanServer.maxConnections).toBe(64);
-    expect(lanServer.headersTimeout).toBeLessThanOrEqual(5000);
+  it('only the listeners for other devices have a connection cap and a short headers timeout; they never hold a loopback address', () => {
+    const servers = S.srv.lanServers();
+    // macOS: one listener on 0.0.0.0. Elsewhere: one per private IPv4 address of this computer (Linux refuses 0.0.0.0 beside 127.0.0.1)
+    const hosts = servers.map((s) => (s.address() as AddressInfo).address).sort();
+    expect(hosts).toEqual(process.platform === 'darwin' ? ['0.0.0.0'] : privateIpv4Addresses().sort());
+    for (const s of servers) {
+      expect((s.address() as AddressInfo).port).toBe(P);
+      expect(s.maxConnections).toBe(64);
+      expect(s.headersTimeout).toBeLessThanOrEqual(5000);
+      expect(S.srv.server.headersTimeout).toBeGreaterThan(s.headersTimeout);
+    }
+    expect(S.srv.server.address()).toMatchObject({ address: '127.0.0.1', port: P });
     expect(S.srv.server.maxConnections).toBeUndefined();
-    expect(S.srv.server.headersTimeout).toBeGreaterThan(lanServer.headersTimeout);
   });
 });
 
@@ -786,6 +793,12 @@ describe.skipIf(!REAL_LAN)('real LAN address of this computer', () => {
       expect(r.status, path).toBe(401);
       expect(r.text).toContain('This device is not paired');
     }
+    // the loopback Host, the page's headers and the owner cookie do not make a request from the network the computer's own
+    for (const [method, path, body] of [['GET', '/api/network'], ['GET', '/api/devices'], ['POST', '/api/network', '{"on":false}'], ['POST', '/api/pairing/offer', '{}']] as const) {
+      const r = await lan(method, path, { host: `127.0.0.1:${RP}`, headers: PAGE_MAC, ...(body ? { body } : {}) });
+      expect(r.status, `${method} ${path}`).toBe(401);
+    }
+    expect(R.networkOn()).toBe(true);
     expect((await lan('POST', '/graphql', { headers: gqlHeaders, body: '{"query":"{ health { ok } }"}' })).status).toBe(401);
     expect((await lan('GET', '/pair', { host: `evil.example:${RP}` })).status).toBe(403);
     expect((await lan('GET', '/pair', { host: `${REAL_LAN}:${RP + 1}` })).status).toBe(403);
@@ -851,6 +864,92 @@ describe.skipIf(!REAL_LAN)('real LAN address of this computer', () => {
       });
     expect(await dial('127.0.0.1')).toBe('open');
     expect(await dial(REAL_LAN!)).toBe('ECONNREFUSED');
+  });
+});
+
+// ───────────────────────────── one listener per address (the Linux way) ─────────────────────────────
+// Linux answers EADDRINUSE to 0.0.0.0 beside 127.0.0.1 on one port, so there the network listener listens on each private address.
+// These tests force that way on every platform (networkBind), so a macOS run covers it too.
+describe.skipIf(!REAL_LAN)('the network listener on each address', () => {
+  const dial = (host: string, port: number): Promise<string> =>
+    new Promise((done) => {
+      const s = connect({ host, port, timeout: 1500 }, () => {
+        s.destroy();
+        done('open');
+      });
+      s.on('error', (e: NodeJS.ErrnoException) => done(e.code ?? 'error'));
+      s.on('timeout', () => {
+        s.destroy();
+        done('timeout');
+      });
+    });
+  const start = (port: number, extra: Record<string, unknown> = {}): Promise<Awaited<ReturnType<typeof startServer>>> =>
+    startServer({ ownerToken: TEST_OWNER_TOKEN, neo4j: testNeo(), dataDir: tmp(), config: S.cfg, port, webDist: join(tmp(), 'x'), network: true, networkBind: 'each-address', pairing: { random: fixedRandom() }, ...extra });
+
+  it('the computer on 127.0.0.1 and the network on each private address, one port; nothing from the network is the computer\'s own; off closes it and the computer stays', async () => {
+    const PE = await systemPort();
+    const s = await start(PE);
+    try {
+      expect(s.server.address()).toMatchObject({ address: '127.0.0.1', port: PE });
+      const hosts = s.lanServers().map((x) => x.address() as AddressInfo);
+      expect(hosts.map((h) => h.address).sort()).toEqual(privateIpv4Addresses().sort());
+      for (const h of hosts) {
+        expect(h.port).toBe(PE);
+        expect(h.address).not.toMatch(/^(0\.0\.0\.0|127\.)/);
+      }
+      const fromNet = (method: string, path: string, body?: string): Promise<Out> => call(PE, method, path, { to: REAL_LAN!, host: `127.0.0.1:${PE}`, headers: PAGE_MAC, ...(body ? { body } : {}) });
+      expect((await call(PE, 'GET', '/pair/hello', { to: REAL_LAN!, host: `${REAL_LAN}:${PE}` })).text).toBe('dragsilk');
+      for (const [method, path, body] of [['GET', '/api/network'], ['GET', '/api/devices'], ['POST', '/api/network', '{"on":false}'], ['POST', '/api/pairing/offer', '{}']] as const) {
+        const r = await fromNet(method, path, body);
+        expect(r.status, `${method} ${path}`).toBe(401);
+        expect(r.text).toContain('This device is not paired');
+      }
+      expect(s.networkOn()).toBe(true);
+      expect((await call(PE, 'GET', '/api/network', { host: `127.0.0.1:${PE}` })).json()).toMatchObject({ on: true, port: PE });
+      // off from the page: nothing listens on the network address, the computer keeps its port
+      expect((await call(PE, 'POST', '/api/network', { host: `127.0.0.1:${PE}`, headers: PAGE_MAC, body: '{"on":false}' })).json()).toMatchObject({ on: false });
+      expect(s.lanServers()).toEqual([]);
+      expect(await dial(REAL_LAN!, PE)).toBe('ECONNREFUSED');
+      expect((await call(PE, 'GET', '/graphql', { host: `127.0.0.1:${PE}` })).status).toBe(200);
+      // on again: the same port on the network address
+      expect((await call(PE, 'POST', '/api/network', { host: `127.0.0.1:${PE}`, headers: PAGE_MAC, body: '{"on":true}' })).json()).toMatchObject({ on: true, port: PE });
+      expect((await call(PE, 'GET', '/pair/hello', { to: REAL_LAN!, host: `${REAL_LAN}:${PE}` })).text).toBe('dragsilk');
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('follows the addresses: one this computer gets is listened on at the next refresh, one it loses is closed', async () => {
+    const PE = await systemPort();
+    let have: string[] = [];
+    const s = await start(PE, { bindAddresses: () => have });
+    try {
+      expect(s.networkOn()).toBe(true);
+      expect(await dial(REAL_LAN!, PE)).toBe('ECONNREFUSED');
+      have = [REAL_LAN!];
+      await s.refreshNetwork();
+      expect(s.lanServers().map((x) => (x.address() as AddressInfo).address)).toEqual([REAL_LAN]);
+      expect(await dial(REAL_LAN!, PE)).toBe('open');
+      have = [];
+      await s.refreshNetwork();
+      expect(s.lanServers()).toEqual([]);
+      expect(await dial(REAL_LAN!, PE)).toBe('ECONNREFUSED');
+      expect(await dial('127.0.0.1', PE)).toBe('open');
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('a connection that came in on the network listener is never served as the computer\'s, even when its addresses say loopback', async () => {
+    const PE = await systemPort();
+    // the address rules fooled on purpose: every connection says it is 127.0.0.1 to 127.0.0.1
+    const s = await start(PE, { peerOverride: () => ({ remote: '127.0.0.1', local: '127.0.0.1' }) });
+    try {
+      await expect(call(PE, 'GET', '/api/network', { to: REAL_LAN!, host: `127.0.0.1:${PE}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
+      expect((await call(PE, 'GET', '/api/network', { host: `127.0.0.1:${PE}` })).status).toBe(200);
+    } finally {
+      await s.close();
+    }
   });
 });
 

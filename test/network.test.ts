@@ -2,7 +2,7 @@
 import type { NetworkInterfaceInfo } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { isFromPage, ownerCookieName } from '../src/server/server.ts';
-import { Lan, classifyPeer, inSubnet, isPrivateIp, normalizeHost, normalizeIp, parseCidr, subnetOf } from '../src/server/network.ts';
+import { Lan, classifyPeer, inSubnet, isPrivateIp, normalizeHost, normalizeIp, parseCidr, privateIpv4Addresses, subnetOf } from '../src/server/network.ts';
 
 /** The mDNS suffix, built here so that no whole computer name stands in this file. */
 const LOCAL = ['', 'local'].join('.');
@@ -94,6 +94,36 @@ describe('peer rules', () => {
 
   it('a peer that is this computer on its own LAN address is a device like any other, not the computer', () => {
     expect(classifyPeer('192.168.68.50', '192.168.68.50')).toBe('lan');
+  });
+
+  it('only loopback to loopback is the computer: any side that is not 127/8 (IPv4-mapped, IPv6 loopback, a private or public address) is not', () => {
+    for (const [r, l] of [['127.0.0.1', '127.0.0.1'], ['::ffff:127.0.0.1', '::ffff:127.0.0.1'], ['127.0.0.5', '127.0.0.1'], ['127.0.0.1', '127.0.0.2']]) expect(classifyPeer(r, l), `${r} -> ${l}`).toBe('loopback');
+    const notOwn: [string | undefined, string | undefined][] = [
+      ['127.0.0.1', '192.168.68.50'], // a loopback source towards a network address (what a forged or martian packet would say)
+      ['::ffff:127.0.0.1', '::ffff:192.168.68.50'],
+      ['192.168.68.77', '127.0.0.1'],
+      ['::ffff:192.168.68.77', '::ffff:127.0.0.1'],
+      ['::1', '::1'],
+      ['::1', '127.0.0.1'],
+      ['127.0.0.1', '::1'],
+      ['127.0.0.1', '0.0.0.0'],
+      ['127.0.0.1', '8.8.8.8'],
+      ['127.0.0.1', undefined],
+      [undefined, '127.0.0.1'],
+      ['::ffff:7f00:1', '127.0.0.1'], // the hex spelling of a mapped 127.0.0.1 is not read as one
+    ];
+    for (const [r, l] of notOwn) expect(classifyPeer(r, l), `${r} -> ${l}`).not.toBe('loopback');
+  });
+
+  it('the addresses the network listener listens on, one per address, are the private IPv4 ones only', () => {
+    const ifs = (): NodeJS.Dict<NetworkInterfaceInfo[]> => ({
+      lo: [{ address: '127.0.0.1', internal: true, family: 'IPv4' } as NetworkInterfaceInfo, { address: '::1', internal: true, family: 'IPv6' } as NetworkInterfaceInfo],
+      eth0: [{ address: '192.168.68.50', internal: false, family: 'IPv4' } as NetworkInterfaceInfo, { address: 'fe80::1', internal: false, family: 'IPv6' } as NetworkInterfaceInfo],
+      wan: [{ address: '203.0.113.9', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+      docker0: [{ address: '172.17.0.1', internal: false, family: 4 as unknown as 'IPv4' } as NetworkInterfaceInfo],
+      twin: [{ address: '192.168.68.50', internal: false, family: 'IPv4' } as NetworkInterfaceInfo],
+    });
+    expect(privateIpv4Addresses(ifs)).toEqual(['192.168.68.50', '172.17.0.1']);
   });
 });
 

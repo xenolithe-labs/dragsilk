@@ -25,3 +25,8 @@ What Dragsilk does not protect you from in this version, and what to do. For bug
 - **Secret redaction does not cover notes, comments or evidence.** They are stored and shown as written ([security, L5](security.md#known-limits)): do not put a password or key in them.
 - **No command deletes one project's records.** Detaching a project stops reading it; its records stay ([install](install.md)).
 - **Queued calls belong to the folder they were saved in.** A call saved in another data folder is set aside, never sent by itself. After a move, `pnpm db:adopt --moved-from` carries the waiting calls, and `dragsilk outbox --resend` queues again the ones set aside for the folder this data home was. Nothing is dropped: `dragsilk outbox` lists every set-aside call with its reason.
+
+## Network access
+
+- **On Linux a new address is served after a few seconds.** macOS lets one listener on all addresses share the port with the computer's own listener on 127.0.0.1; Linux does not. So on Linux the tracker listens on each private IPv4 address the computer has, and reads the list again every 3 seconds while network access is on. When the computer joins another network, or gets a new address, a phone that connects in those first seconds is refused; it works on the next try. An address on a network that is not a home network is listened on, but nothing is served there (as on macOS). A public address is never listened on.
+- **On Linux another program that holds the port on one address** keeps the tracker off that address only: the tracker prints one line and tries again at each check. At the start, or when you switch network access on, a held port stops it, as on macOS.
