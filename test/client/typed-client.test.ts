@@ -28,8 +28,8 @@ describe('the generated client is in step with its sources', () => {
     const not = Object.keys(NOT_FOR_AGENTS);
     expect(agent.filter((n) => not.includes(n))).toEqual([]);
     expect([...agent, ...not].sort(), 'classify the new mutation in AGENT_MUTATIONS or NOT_FOR_AGENTS (src/client/agent-ops.ts), then run node src/client/generate.ts').toEqual(Object.keys(MUTATION_ARGS).sort());
-    // what the command line lets an agent do is offered (acknowledge, the lead agent's writes); what is the owner's, or the machine's, is not
-    for (const owner of ['answerDecision', 'logDecision', 'importRuns', 'syncNow']) expect(agent).not.toContain(owner);
+    // what the command line lets an agent do is offered (acknowledge, the D-number of a decision, the lead agent's writes); what is the owner's, or the machine's, is not
+    for (const owner of ['answerDecision', 'confirmExtractedFact', 'importRuns', 'syncNow']) expect(agent).not.toContain(owner);
   });
 
   it('a read whose query is gone from the schema stops the generator', () => {

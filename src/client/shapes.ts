@@ -148,6 +148,35 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
       .filter((c) => (kind !== 'decision' || isDecision(c)) && (kind !== 'comment' || c['action'] === 'comment') && (about === undefined || ids(c).some((id) => id === about || id.split('/')[0] === about)))
       .map((c) => ({ n: c['ownerN'], at: c['at'], action: c['action'], summary: c['summary'], device: (c['device'] as string | null) ?? null, acknowledged: c['pickedUpAt'] !== null && c['pickedUpAt'] !== undefined, undone: c['undone'] === true, changed: ids(c) }));
   },
+  decision(data) {
+    return list(data).map((d) => {
+      const t = (d['turn'] ?? null) as Rec | null;
+      let changes: Rec[] = [];
+      try {
+        const parsed: unknown = JSON.parse(typeof d['recChanges'] === 'string' && d['recChanges'] !== '' ? d['recChanges'] : '[]');
+        changes = list(parsed);
+      } catch {
+        changes = []; // a list that does not parse is not shown; the history still says what happened
+      }
+      return {
+        id: d['id'],
+        title: d['title'],
+        status: d['status'],
+        context: (d['context'] as string | null) ?? null,
+        answer: (d['answer'] as string | null) ?? '',
+        answerNote: (d['answerNote'] as string | null) ?? '',
+        answeredAt: (d['answeredAt'] as string | null) ?? null,
+        d: (d['d'] as string | null) ?? null,
+        history: (d['history'] as string | null) ?? null,
+        recommendation: first(list(d['recommends']).map((o) => ({ id: o['key'] }))),
+        recommendationChanges: changes.map((c) => ({ from: (c['from'] as string | null) ?? null, to: c['to'], at: c['at'], by: c['by'], why: c['why'] })),
+        options: [...list(d['options'])].sort((x, y) => Number(x['position']) - Number(y['position'])).map((o) => ({ key: o['key'], text: o['text'] })),
+        about: list(d['about']).map((x) => String(x['id'])),
+        turn: (t?.['who'] as string | undefined) ?? null,
+        turnSince: (t?.['since'] as string | undefined) ?? null,
+      };
+    });
+  },
   doctor(data, a) {
     const n = a['lines'] === undefined || a['lines'] === null ? 5 : a['lines'];
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new Error('lines must be a whole number from 0');

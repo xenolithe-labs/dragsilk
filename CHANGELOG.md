@@ -10,6 +10,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - MCP: `write` and `execute` take an optional `agent`, the name of one call, so that subagents of one host session are told apart. The name follows the rules of `--agent`; a call as another name than the entry's goes into a session of its own under the host's.
 - MCP: a write that finds the server away is kept in the data home's outbox, the one `dragsilk` uses, and answers `QUEUED, not recorded yet` (not a success, not an error). Reads stay errors; a program in `execute` fails as a whole and keeps nothing.
 - MCP: `feed` (the owner's changes since the last acknowledgement, a bounded page, oldest first) and `acknowledge` (by number; `all` is not offered), for an agent host that polls instead of blocking in `dragsilk wait`. The setting `mcp_feed_max` sets the page.
+- MCP: decisions: `decision` reads one, `logDecision`, `editDecision` and `recommendDecision` are the command line's. Answering a decision is not offered over MCP; `editDecision` does not take `reopen`.
 - MCP: the writes of the lead agent, with the same rules as the command line: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setInitiativeRepoSlug`, `setWorkOwed`. `editItem` refuses `release`: moving an item to another release stays the owner's.
 
 ## 0.1.0 (unreleased)

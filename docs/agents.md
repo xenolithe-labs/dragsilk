@@ -54,7 +54,7 @@ Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`
 
 If several agents share one MCP entry (subagents of one host session), each one gives its own name in `agent` on every `write` and `execute`; without it the write is recorded as the entry's name. A name that starts with `owner` is refused ([MCP](mcp.md#the-agent-name-of-one-call)).
 
-To wait for the owner, poll: `read` `feed` with `limit: 1` and look at `total` between steps (there is no call that blocks), read the page when it is above 0, act, then `acknowledge` the numbers you read.
+To wait for the owner, poll: `read` `feed` with `limit: 1` and look at `total` between steps (there is no call that blocks), read the page when it is above 0, act, then `acknowledge` the numbers you read. `decision` reads one decision; `logDecision`, `editDecision` and `recommendDecision` are the command line's `decision --d`, edits and `--rec --why`. An agent does not answer a decision, over MCP or as the owner: that stays the owner's ([MCP](mcp.md#waiting-for-the-owner)).
 
 A write that answers `QUEUED, not recorded yet` was kept for later (the server was away): do not send it again, and read before you rely on it, as with `QUEUED` on the command line.
 

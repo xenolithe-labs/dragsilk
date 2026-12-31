@@ -91,7 +91,7 @@ describe('I-151: the list shapes without a server', () => {
   });
 });
 
-describe('I-155: the feed shape without a server', () => {
+describe('I-155 and I-157: the feed and decision shapes without a server', () => {
   const rows = [
     { ownerN: 5, at: 'a', action: 'item.edit', summary: 's5', device: null, pickedUpAt: null, undone: false, changed: [{ __typename: 'Item', id: 'I-002' }] },
     { ownerN: 6, at: 'b', action: 'comment', summary: 's6', device: 'phone', pickedUpAt: '2026-12-31', undone: true, changed: [{ __typename: 'Work', id: 'slice8' }] },
@@ -106,6 +106,15 @@ describe('I-155: the feed shape without a server', () => {
     expect(SHAPES['feed']!(rows, { about: 'I-002' }).map((r) => (r as { n: number }).n)).toEqual([5]);
     expect(SHAPES['feed']!(rows, { about: 'nothing' })).toEqual([]);
     expect(() => SHAPES['feed']!(rows, { for: 'anything' })).toThrow(/for "anything" is not one of: decision, comment/);
+  });
+
+  it('a decision is one row with its options in order, the recommendation and the recommendation changes parsed', () => {
+    const d = [{ id: 'W9', title: 't', status: 'open', context: 'c', answer: '', answerNote: '', answeredAt: null, d: null, history: '', recChanges: JSON.stringify([{ from: 'a', to: 'b', at: 'x', by: 'agent-7', why: 'w' }]), options: [{ key: 'b', text: 'B', position: 2 }, { key: 'a', text: 'A', position: 1 }], recommends: [{ key: 'b' }], about: [{ id: 'slice8' }], turn: { who: 'owner', cause: 'typed', since: 's', commentId: null } }];
+    const [row] = SHAPES['decision']!(d, {}) as { options: { key: string }[]; recommendation: string; recommendationChanges: unknown[]; about: string[]; turn: string }[];
+    expect(row!.options.map((o) => o.key)).toEqual(['a', 'b']);
+    expect(row).toMatchObject({ recommendation: 'b', about: ['slice8'], turn: 'owner', recommendationChanges: [{ from: 'a', to: 'b', by: 'agent-7', why: 'w' }] });
+    expect(SHAPES['decision']!([{ ...d[0], recChanges: 'not json' }], {})).toHaveLength(1);
+    expect(SHAPES['decision']!([], {})).toEqual([]);
   });
 });
 
@@ -718,6 +727,97 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect(f.rows[0]!.summary).toContain('I-002');
         expect((await write(c, 'acknowledge', { ownerNs: [f.rows[0]!.n] })).json.message).toBe('acknowledged 1 change');
         expect((await read(c, 'feed')).json).toEqual({ rows: [], total: 0, more: false });
+      } finally {
+        await c.close();
+      }
+    });
+  });
+
+  describe('I-157: decisions', () => {
+    let w = '';
+    const decision = async (c: Client, id: string): Promise<Text & { json: any }> => read(c, 'decision', { id });
+
+    it('asks, and reads the decision: options in order, the recommendation, whose turn, what it is about', async () => {
+      const a = await write(mcp, 'ask', { title: 'Which store?', options: [{ key: 'a', text: 'Files' }, { key: 'b', text: 'A graph' }], recommendation: 'a', about: ['slice8'], summary: 'Pick the store.', context: 'Why: it decides the shape.' });
+      w = a.json.id;
+      expect(w).toMatch(/^W\d+$/);
+      const d = (await decision(mcp, w)).json;
+      expect(d).toMatchObject({ id: w, title: 'Which store?', status: 'open', answer: '', d: null, recommendation: 'a', about: ['slice8'], turn: 'owner', options: [{ key: 'a', text: 'Files' }, { key: 'b', text: 'A graph' }] });
+      expect(d.context).toContain('Why: it decides the shape.');
+      const none = await decision(mcp, 'W999999');
+      expect(none.isError).toBe(true);
+      expect(text(none)).toMatch(/NOT_FOUND|no decision W999999/);
+    });
+
+    it('lists the decisions with the filters of the command line (already done in I-151) and finds the new one open on the owner', async () => {
+      const open = (await read(mcp, 'listDecisions', { turn: 'owner', status: 'open' })).json.rows.map((x: { id: string }) => x.id);
+      expect(open).toContain(w);
+    });
+
+    it('logs the D-number, changes the words and the recommendation (with its reason), as the command line lets an agent', async () => {
+      expect((await write(mcp, 'logDecision', { id: w, d: 'D4242' })).isError).toBeFalsy();
+      const badD = await write(mcp, 'logDecision', { id: w, d: 'four' });
+      expect(text(badD)).toMatch(/^refused \(BAD_INPUT\): .*not a D-number/);
+      expect((await write(mcp, 'editDecision', { id: w, title: 'Which store, files or graph?', context: 'Why: it decides the shape. And the cost.' })).isError).toBeFalsy();
+      const noWhy = await write(mcp, 'recommendDecision', { id: w, option: 'b' });
+      expect(noWhy.isError).toBe(true); // why is required
+      expect((await write(mcp, 'recommendDecision', { id: w, option: 'b', why: 'the graph answers the questions' })).isError).toBeFalsy();
+      const d = (await decision(mcp, w)).json;
+      expect(d).toMatchObject({ d: 'D4242', title: 'Which store, files or graph?', recommendation: 'b', status: 'open' });
+      expect(d.recommendationChanges).toEqual([expect.objectContaining({ from: 'a', to: 'b', by: 'agent-7', why: 'the graph answers the questions' })]);
+      expect(d.history).toContain('agent-7');
+      // an edit never moves the recommendation (the resolver's rule)
+      const moves = await write(mcp, 'editDecision', { id: w, recommendation: 'a' });
+      expect(text(moves)).toMatch(/^refused \(REFUSED\): change the recommendation on its own/);
+    });
+
+    it('an agent does not answer: not as the agent, not by a note, not through a program; reopening an answer is not offered either', async () => {
+      const r = await write(mcp, 'answerDecision', { id: w, answer: 'a', note: 'owner, by comment' });
+      expect(r.isError).toBe(true);
+      expect(text(r)).toBe('answerDecision is not offered over MCP (owner only).');
+      const p = text(await exec.callTool({ name: 'execute', arguments: { code: `try { await call('answerDecision', { id: '${w}', answer: 'a' }); return 'applied'; } catch (e) { return [e.code, e.message]; }` } }));
+      expect(p).toContain('"REFUSED","answerDecision is not offered to programs (owner only)');
+      const acc = await write(mcp, 'acceptRecommendation', { id: w });
+      expect(text(acc)).toMatch(/^acceptRecommendation is not a tracker write operation offered here/);
+      expect((await decision(mcp, w)).json).toMatchObject({ status: 'open', answer: '' });
+      const reopen = await write(mcp, 'editDecision', { id: w, reopen: true });
+      expect(text(reopen)).toMatch(/^refused \(REFUSED\): editDecision: the argument reopen is not offered to agents \(/);
+    });
+
+    it('once the owner answered in the page, the agent reads the answer and can still log the D-number; the answer itself stays', async () => {
+      await must(g, 'answerDecision', { id: w, answer: 'b', note: 'graph' }, 'owner');
+      const d = (await decision(mcp, w)).json;
+      expect(d).toMatchObject({ status: 'answered', answer: 'b', answerNote: 'graph', d: 'D4242' });
+      expect((await write(mcp, 'logDecision', { id: w, d: 'D4243' })).isError).toBeFalsy();
+      const late = await write(mcp, 'recommendDecision', { id: w, option: 'a', why: 'too late' });
+      expect(text(late)).toMatch(/^refused \(REFUSED\): .*already answered/);
+      expect((await write(mcp, 'editDecision', { id: w, title: 'x' })).isError).toBe(true); // answered: the resolver refuses an edit without reopen
+      expect((await decision(mcp, w)).json).toMatchObject({ status: 'answered', answer: 'b', d: 'D4243' });
+    });
+
+    it('everything is recorded as the agent of the call', async () => {
+      const h = (await history(w)).map((c) => c.by);
+      expect(new Set(h.filter((b) => b !== 'owner'))).toEqual(new Set(['agent-7']));
+    });
+  });
+
+  describe('I-157: one test through a real `dragsilk mcp` process', () => {
+    it('asks, reads the decision and logs its D-number over stdio; answering is refused', async () => {
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'agent-12'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: S.url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: S.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        const a = await write(c, 'ask', { title: 'Over stdio?', options: [{ key: 'a', text: 'Yes' }, { key: 'b', text: 'No' }], recommendation: 'a', summary: 'A question asked by a real process.' });
+        expect((await write(c, 'logDecision', { id: a.json.id, d: 'D5000' })).isError).toBeFalsy();
+        expect((await read(c, 'decision', { id: a.json.id })).json).toMatchObject({ title: 'Over stdio?', d: 'D5000', status: 'open', turn: 'owner' });
+        const r = (await c.callTool({ name: 'write', arguments: { op: 'answerDecision', args: { id: a.json.id, answer: 'a' } } })) as Text;
+        expect(text(r)).toBe('answerDecision is not offered over MCP (owner only).');
+        expect((await read(c, 'decision', { id: a.json.id })).json.status).toBe('open');
       } finally {
         await c.close();
       }
