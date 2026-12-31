@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { looksLikeOwner, OWNER_NAME_MESSAGE } from './lib/names.ts';
+import { agentNameProblem } from './lib/names.ts';
 import { readOwnDbRecord, type DbRecord } from './db/record.ts';
 import { homeKey, realish, SETTINGS_FILE } from './home-id.ts';
 
@@ -42,7 +42,10 @@ const Schema = z.object({
   DRAGSILK_PROJECT: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'must be a project id such as my-app').optional(),
   /** I-120: the agent session `dragsilk` ties every write to (its harness's session id); unset: no session, no lease unless asked. */
   DRAGSILK_SESSION: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 'must be 1 to 128 letters, digits and . _ : - (a session id, never a path)').optional(),
-  DRAGSILK_BY: z.string().min(1).max(120).refine((v) => !looksLikeOwner(v), { message: OWNER_NAME_MESSAGE }).optional(),
+  DRAGSILK_BY: z.string().superRefine((v, ctx) => {
+    const why = agentNameProblem(v);
+    if (why !== null) ctx.addIssue({ code: 'custom', message: why });
+  }).optional(),
 });
 
 /**

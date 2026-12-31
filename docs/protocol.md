@@ -185,3 +185,4 @@ What differs while the server is away:
 - `dragsilk ask` prints `QUEUED …` instead of the `W<n>`. The number is given when the call is sent. The same holds for `dragsilk new item`.
 - `dragsilk sync` and `dragsilk wait` say the server is not reachable (exit 4). `dragsilk sync --quiet` still exits 0.
 - `dragsilk outbox` lists what waits and what was set aside.
+- A write over [MCP](mcp.md#a-write-while-the-server-is-down) is kept in the same outbox, with the same key and data home, and answers `QUEUED, not recorded yet`.

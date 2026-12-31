@@ -19,7 +19,7 @@ import { cleanup, startTestServer, TRACK, type TestServer } from '../helpers.ts'
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
-/** The tool list's size budget in tokens (characters / 4), with `execute` registered. mcp-server.md "Size of the tool list". */
+/** The same ceiling with `execute` registered (five tools): about 600 tokens, because every session pays for the list. mcp-server.md "Size of the tool list". */
 const TOOL_LIST_BUDGET_TOKENS = 600;
 /** No refusal or error answer of a probe is longer than this. */
 const SHORT = 600;
@@ -44,8 +44,8 @@ describe('the runner seam without a server', () => {
   });
 
   it('reads the limits from the settings, with the defaults for the rest', () => {
-    expect(sandboxLimitsOf({})).toEqual({ timeMs: DEFAULT_SANDBOX_TIME_MS, memoryBytes: DEFAULT_SANDBOX_MEMORY_BYTES, outputBytes: DEFAULT_SANDBOX_OUTPUT_BYTES, maxCalls: DEFAULT_SANDBOX_MAX_CALLS });
-    expect(sandboxLimitsOf({ sandbox_time_ms: 300, sandbox_memory_mb: 8, sandbox_output_kb: 2, sandbox_max_calls: 3 })).toEqual({ timeMs: 300, memoryBytes: 8 * 1024 * 1024, outputBytes: 2048, maxCalls: 3 });
+    expect(sandboxLimitsOf({})).toEqual({ timeMs: DEFAULT_SANDBOX_TIME_MS, memoryBytes: DEFAULT_SANDBOX_MEMORY_BYTES, outputBytes: DEFAULT_SANDBOX_OUTPUT_BYTES, maxCalls: DEFAULT_SANDBOX_MAX_CALLS, maxWrites: 20 });
+    expect(sandboxLimitsOf({ sandbox_time_ms: 300, sandbox_memory_mb: 8, sandbox_output_kb: 2, sandbox_max_calls: 3, sandbox_max_writes: 2 })).toEqual({ timeMs: 300, memoryBytes: 8 * 1024 * 1024, outputBytes: 2048, maxCalls: 3, maxWrites: 2 });
   });
 
   it('a sandbox that ends without a result answers a fixed text; the details (a host path) go to the log only', () => {
@@ -208,7 +208,7 @@ describe('execute and context against a real tracker server', () => {
       ["tracker.confirmExtractedFact", 'return typeof tracker.confirmExtractedFact'],
       ["call('confirmExtractedFact')", "try { await call('confirmExtractedFact', { id: 'X-1' }); } catch (e) { return [e.code, e.message]; }"],
       ["call('answerDecision')", "try { await call('answerDecision', { id: 'W1', answer: 'a' }); } catch (e) { return [e.code, e.message]; }"],
-      ["call('newWork')", "try { await call('newWork', { id: 'w', title: 't' }); } catch (e) { return [e.code, e.message]; }"],
+      ["call('archive')", "try { await call('archive', { id: 'w' }); } catch (e) { return [e.code, e.message]; }"],
       ["call('query') with a mutation", "try { await call('query', { document: 'mutation { syncNow { ok } }' }); } catch (e) { return [e.code, e.message]; }"],
       ["call('constructor')", "try { await call('constructor', {}); } catch (e) { return [e.code, e.message]; }"],
       ["call('__proto__')", "try { await call('__proto__', {}); } catch (e) { return [e.code, e.message]; }"],
@@ -226,7 +226,7 @@ describe('execute and context against a real tracker server', () => {
       'returned: "undefined"\n[0 write(s) applied]',
       'returned: ["REFUSED","confirmExtractedFact is not offered to programs (owner only). Nothing was sent."]\n[0 write(s) applied]',
       'returned: ["REFUSED","answerDecision is not offered to programs (owner only). Nothing was sent."]\n[0 write(s) applied]',
-      'returned: ["REFUSED","newWork is not offered to programs (the orchestrator). Nothing was sent."]\n[0 write(s) applied]',
+      'returned: ["REFUSED","archive is not offered to programs (command line only, the lead agent\'s). Nothing was sent."]\n[0 write(s) applied]',
       'returned: ["REFUSED","query is not offered to programs: use the named reads (see search). Nothing was sent."]\n[0 write(s) applied]',
       'returned: ["NOT_FOUND","constructor is not a tracker operation offered here (see search). Nothing was sent."]\n[0 write(s) applied]',
       'returned: ["NOT_FOUND","__proto__ is not a tracker operation offered here (see search). Nothing was sent."]\n[0 write(s) applied]',

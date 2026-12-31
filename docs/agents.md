@@ -50,6 +50,16 @@ Add the commit contract to the repository so every commit is checked: the `commi
 
 An agent host that speaks MCP can use the same operations without a shell: see [MCP](mcp.md). Give the agent the same brief; it replaces the commands with the `search`, `read` and `write` tools.
 
+Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`, `doctor`): `read` with `{ "op": "listBugs", "args": { "open": true, "limit": 10 } }` is `dragsilk list bugs --open`. Check `more` before you assume the page is the whole list, and read the next page with `offset` set to `nextOffset`.
+
+If several agents share one MCP entry (subagents of one host session), each one gives its own name in `agent` on every `write` and `execute`; without it the write is recorded as the entry's name. A name that starts with `owner` is refused ([MCP](mcp.md#the-agent-name-of-one-call)).
+
+To wait for the owner, poll: `read` `feed` with `limit: 1` and look at `total` between steps (there is no call that blocks), read the page when it is above 0, act, then `acknowledge` the numbers you read (one page at most; an acknowledged change can no longer be undone by the owner; not available in `execute`). `decision` reads one decision; `logDecision`, `editDecision` and `recommendDecision` are the command line's `decision --d`, edits and `--rec --why`. An agent does not answer a decision, over MCP or as the owner: that stays the owner's ([MCP](mcp.md#waiting-for-the-owner)).
+
+A write that answers `QUEUED, not recorded yet` was kept for later (the server was away): do not send it again, and read before you rely on it, as with `QUEUED` on the command line.
+
+The lead agent's commands have operations of the same name in words: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setWorkOwed`. They are recorded under your agent name and follow the same rules as the command line. The MCP client does not send `release` of `editItem` (moving items is the owner's; the server itself would accept it from any agent), and the owner's work and answers still go through `ask`. What stays on the command line (files, `archive`, `stop-link`, `sync`, ...) is listed in [MCP](mcp.md#what-it-will-not-do).
+
 ## Sessions
 
 If your agent harness has a session id, set `DRAGSILK_SESSION` in the agent's environment. Its claim of a work item is then exclusive for a lease, and two agents cannot take one work item at once: see [sessions and leases](protocol.md#sessions-and-leases).

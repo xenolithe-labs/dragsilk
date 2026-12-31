@@ -72,11 +72,15 @@ A file that is not valid stops the start with one message that names the file, t
 | `prime_line_chars` | `240` | The longest one line of `dragsilk prime` may be. 40 to 2000. |
 | `mcp_enabled` | `true` | `false` makes `dragsilk mcp` refuse to start. |
 | `mcp_output_max_chars` | `8000` | The most characters one MCP tool answer holds; a longer one is cut and says so. 500 to 200000. |
+| `mcp_list_default` | `30` | The rows of an MCP list read (`listWork`, `listBugs`, ...) when it gives no `limit`. 1 to 1000. |
+| `mcp_list_max` | `100` | The most rows of one MCP list read, whatever `limit` asks for. 1 to 1000. |
+| `mcp_feed_max` | `20` | The most rows of one MCP `feed` page (the owner's changes you have not acknowledged). 1 to 200. |
 | `mcp_execute_enabled` | `false` | `true` offers the MCP `execute` tool (a program run in a sandbox). |
 | `sandbox_time_ms` | `5000` | The longest one `execute` program may run. |
 | `sandbox_memory_mb` | `32` | The memory one `execute` program may use. |
 | `sandbox_output_kb` | `64` | What one `execute` program may print and return. |
 | `sandbox_max_calls` | `100` | The tracker calls one `execute` program may make. |
+| `sandbox_max_writes` | `20` | The writes one `execute` program may make. The next one stops the program with an error that names this setting; the writes already made stay applied and are counted in the answer. |
 | `vault_roots` | `{}` | Names for folders outside repositories, `{ "notes": "/home/you/notes" }`, so records never hold an absolute path. |
 | `doctor_strict` | `[]` | The two process lists (`work-merged-stage-behind`, `item-all-work-done`) that count toward the exit code of `doctor`. Without it they are for information. See [health lists](doctor.md#make-a-process-rule-count). |
 | `doctor_off` | `[]` | `doctor` list keys that are neither shown nor counted. A key that is not a list stops the server at its start, with the known keys. See [health lists](doctor.md#turn-a-list-off). |
@@ -120,9 +124,9 @@ An environment variable wins over the settings file.
 | `DRAGSILK_URL` | `dragsilk`, `dragsilk mcp` | The server's address, `http://127.0.0.1:<port>`. Without it `dragsilk` looks on 4600 to 4610 for the server of its own data home. Needed when `DRAGSILK_PORT` is outside that range. |
 | `DRAGSILK_NETWORK` | server | `0` or `1`: overrides `network_access`. |
 | `DRAGSILK_PROJECT` | `dragsilk` | The project to use when nothing else names one. |
-| `DRAGSILK_BY` | `dragsilk`, `dragsilk mcp` | The name writes are recorded under when no work item names one. A name that starts with `owner` is refused. |
+| `DRAGSILK_BY` | `dragsilk`, `dragsilk mcp` | The name writes are recorded under when no work item names one. The name is 1 to 120 printable ASCII characters, and a name that starts with `owner` is refused. |
 | `DRAGSILK_SESSION` | `dragsilk`, `dragsilk mcp` | The agent session writes belong to; claims then take a lease. 1 to 128 letters, digits and `. _ : -`. |
-| `DRAGSILK_WAIT_MS` | `dragsilk` | How long `dragsilk` waits for the server before it saves a write to the outbox. 1000 to 600000, default 5000. Raise it on a busy computer. |
+| `DRAGSILK_WAIT_MS` | `dragsilk`, `dragsilk mcp` | How long `dragsilk` and `dragsilk mcp` wait for the server before it saves a write to the outbox. 1000 to 600000, default 5000. Raise it on a busy computer. |
 | `DRAGSILK_DATA` | server | The folder for the evidence files and run archive, instead of `<data home>/data`. |
 | `DRAGSILK_NEO4J_URI`, `DRAGSILK_NEO4J_AUTH_FILE` | server, scripts | The database address (`bolt://127.0.0.1:<port>`, this computer only) and its password file. Default: the ports and `.secrets/` of the data home. |
 | `DRAGSILK_DEVICES_FILE` | server | The paired devices file. Default `.secrets/devices.json`. |

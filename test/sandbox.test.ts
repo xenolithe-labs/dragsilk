@@ -2,7 +2,8 @@
 // child process, reaching only an injected `call(operation, args)`. A fake call stands in for the typed client.
 // Every run is checked to have left no process behind (by its pid).
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SANDBOX_MAX_CALLS, DEFAULT_SANDBOX_MEMORY_BYTES, DEFAULT_SANDBOX_OUTPUT_BYTES, DEFAULT_SANDBOX_TIME_MS, parseSandboxLimits } from '../src/sandbox/limits.ts';
+import { DEFAULT_SANDBOX_MAX_CALLS,
+  DEFAULT_SANDBOX_MAX_WRITES, DEFAULT_SANDBOX_MEMORY_BYTES, DEFAULT_SANDBOX_OUTPUT_BYTES, DEFAULT_SANDBOX_TIME_MS, parseSandboxLimits } from '../src/sandbox/limits.ts';
 import { runProgram, sandboxChildArgs, type SandboxCall, type SandboxResult } from '../src/sandbox/run.ts';
 
 type Seen = { op: string; args: unknown }[];
@@ -117,6 +118,7 @@ describe('sandbox: limits', () => {
       memoryBytes: DEFAULT_SANDBOX_MEMORY_BYTES,
       outputBytes: DEFAULT_SANDBOX_OUTPUT_BYTES,
       maxCalls: DEFAULT_SANDBOX_MAX_CALLS,
+      maxWrites: DEFAULT_SANDBOX_MAX_WRITES,
     });
     expect(parseSandboxLimits({ timeMs: 1000 }).timeMs).toBe(1000);
     expect(() => parseSandboxLimits({ timeMs: 0 })).toThrow();

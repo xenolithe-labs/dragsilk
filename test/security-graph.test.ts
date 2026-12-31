@@ -47,7 +47,8 @@ describe('the name "owner"', () => {
 
   it('is refused as the agent of a claim, and nothing is stored', async () => {
     await must(g, 'newWork', { id: 'slice8', title: 'Slice 8', release: '0.8.0' }, 'orchestrator');
-    await refused(g, 'claimWork', { id: 'slice8', agent: ' Owner helper' }, /must not start with "owner"/, 'orchestrator');
+    await refused(g, 'claimWork', { id: 'slice8', agent: 'Owner helper' }, /must not start with "owner"/, 'orchestrator');
+    await refused(g, 'claimWork', { id: 'slice8', agent: ' Owner helper' }, /must not start or end with a space/, 'orchestrator');
     expect(await g.cypher(`MATCH (a:Agent) WHERE toLower(a.id) STARTS WITH 'owner' RETURN a.id AS id`)).toEqual([]);
   });
 });

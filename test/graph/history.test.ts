@@ -34,7 +34,7 @@ describe('clientKey', () => {
 
   it('refuses a missing or untidy caller', async () => {
     await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by" must say who is calling', '  ');
-    await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by" is not a plain name', 'a\nb');
+    await refused(g, 'addItem', { title: 'x', release: '0.8.0' }, '"caller.by": the agent name may use printable ASCII characters only (U+0020 to U+007E); character 2 is U+000A', 'a\nb');
   });
 });
 
@@ -116,6 +116,14 @@ describe('the feed: ownerChanges, acknowledge, history, link, health', () => {
     expect(all.message).toBe('acknowledged 2 changes');
     expect(((await g.gql('{ ownerChanges { ownerN } }')).data!['ownerChanges'] as unknown[]).length).toBe(0);
     expect(((await g.gql('{ ownerChanges(all: true) { ownerN pickedUpBy pickedUpNote } }')).data!['ownerChanges'] as { ownerN: number; pickedUpBy: string; pickedUpNote: string }[])[0]).toEqual({ ownerN: 1, pickedUpBy: 'orchestrator', pickedUpNote: 'seen' });
+  });
+
+  it('the server takes any number of numbers from an agent, as the command line always could (the cap of the MCP tools is the client\'s)', async () => {
+    for (let i = 0; i < 25; i++) await must(g, 'addItem', { title: `Item ${i}`, release: '0.8.0' });
+    const nums = Array.from({ length: 25 }, (_, i) => i + 1);
+    const r = await must(g, 'acknowledge', { ownerNs: nums }, 'orchestrator');
+    expect(r.message).toBe('acknowledged 25 changes');
+    expect(((await g.gql('{ ownerChanges { ownerN } }')).data!['ownerChanges'] as unknown[]).length).toBe(0);
   });
 
   it('history of one record is every change that touched it, newest first, also by its release or work slug', async () => {

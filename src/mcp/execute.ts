@@ -8,7 +8,7 @@
 // The limits are the settings `sandbox_*` (src/sandbox/limits.ts); the tool is offered only when `mcp_execute_enabled`
 // is true. See docs/mcp.md.
 import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../client/agent-ops.ts';
-import type { Tracker } from '../client/tracker.gen.ts';
+import { TrackerUnreachable, type Tracker } from '../client/tracker.gen.ts';
 import { sandboxLimitsOf, type SandboxSettings } from '../sandbox/limits.ts';
 import { runProgram, type SandboxCall, type SandboxResult } from '../sandbox/run.ts';
 
@@ -44,6 +44,21 @@ export function programSource(code: string): string {
   return `const tracker = Object.freeze({ ${fns} }); return await (async () => {${code}\n})();`;
 }
 
+/**
+ * Writes of the agent table that a program does not get, with the reason. A program loops and can guess numbers: the owner's
+ * undo is lost for good once a change is acknowledged, so acknowledging stays a call of an agent that read the feed (the write tool).
+ */
+export const NOT_IN_PROGRAMS: Readonly<Record<string, string>> = {
+  // (see also NOT_IN_PROGRAMS_WITH below: operations that are refused only for some arguments)
+  logDecision: 'a D-number has no undo and a loop could label every open decision with a wrong one: call write logDecision for one decision',
+  acknowledge: 'an acknowledged change can no longer be undone by the owner, so a program does not acknowledge: read the feed, then call write acknowledge with the numbers you read',
+};
+
+/** An operation that a program may call, except with one of these arguments (a side effect on the owner's own lists). */
+export const NOT_IN_PROGRAMS_WITH: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  newWork: { from: 'it takes an entry out of the owner\'s queue, which a program does not do: call write newWork' },
+};
+
 const refused = (message: string, code: string): Error => Object.assign(new Error(message), { code });
 
 /** Why `op` is not run for a program. */
@@ -57,12 +72,35 @@ function refusalOf(op: string): Error {
  * The sandbox's one seam, bound to `client`: a name of the agent table with an object of arguments runs that one
  * function; anything else is refused before anything is sent. `onWrite` counts this program's applied writes.
  */
-export function bridge(client: Tracker, onWrite: () => void): SandboxCall {
+export function bridge(client: Tracker, onWrite: () => void, outage?: { message: string | null; timedOut?: boolean }, writes?: { max: number; made: number; message: string | null }): SandboxCall {
   const fns = client as unknown as Record<string, (a: Record<string, unknown>) => Promise<unknown>>; // the generated functions, by name (bind() makes one per table entry)
   return async (op, args) => {
+    if (Object.hasOwn(NOT_IN_PROGRAMS, op)) throw refused(`${op} is not offered to programs (${NOT_IN_PROGRAMS[op]}). Nothing was sent.`, 'REFUSED');
     if (!OFFERED.has(op)) throw refusalOf(op);
+    for (const [k, why] of Object.entries(NOT_IN_PROGRAMS_WITH[op] ?? {})) {
+      if (args !== null && typeof args === 'object' && !Array.isArray(args) && Object.hasOwn(args, k) && (args as Record<string, unknown>)[k] != null) throw refused(`${op} with ${k} is not offered to programs (${why}). Nothing was sent.`, 'REFUSED');
+    }
+    if (writes !== undefined && Object.hasOwn(AGENT_MUTATIONS, op)) {
+      if (writes.message !== null) throw refused(writes.message, 'LIMIT');
+      if (writes.made >= writes.max) {
+        writes.message = `the program made more writes than the write limit (${writes.max}, the setting sandbox_max_writes). The program was stopped; the ${writes.made} write(s) it made stay applied.`;
+        throw refused(writes.message, 'LIMIT');
+      }
+      writes.made += 1;
+    }
     if (args !== null && (typeof args !== 'object' || Array.isArray(args))) throw refused(`${op}: the arguments must be one object`, 'BAD_INPUT');
-    const answer = await fns[op]!((args ?? {}) as Record<string, unknown>);
+    // the tracker did not answer once: nothing more of this program is sent (the program ends as a whole, see programRunner)
+    if (outage?.message) throw refused('the tracker did not answer earlier in this program: nothing more was sent', 'UNREACHABLE');
+    let answer: unknown;
+    try {
+      answer = await fns[op]!((args ?? {}) as Record<string, unknown>);
+    } catch (e) {
+      if (outage !== undefined && e instanceof TrackerUnreachable) {
+        outage.message = e.message;
+        if (e.timedOut && Object.hasOwn(AGENT_MUTATIONS, op)) outage.timedOut = true;
+      }
+      throw e;
+    }
     if (Object.hasOwn(AGENT_MUTATIONS, op)) onWrite();
     return answer;
   };
@@ -109,9 +147,16 @@ export function programRunner(s: RunnerSettings, deps: RunnerDeps = {}): Program
     if (busy) return { output: '', applied: 0, error: SANDBOX_BUSY };
     busy = true;
     let applied = 0;
+    const outage: { message: string | null; timedOut?: boolean } = { message: null };
+    const writes = { max: limits.maxWrites, made: 0, message: null as string | null };
     try {
-      const r = await run(programSource(code), { call: bridge(client, () => void applied++), limits });
-      return answerOf(r, applied, log);
+      const r = await run(programSource(code), { call: bridge(client, () => void applied++, outage, writes), limits });
+      const answer = answerOf(r, applied, log);
+      // a program that went past the write limit is stopped, even if it caught the refusal; what it applied stays applied and is counted
+      if (writes.message !== null) return { ...answer, error: `${writes.message.replace(/ The program was stopped; the \d+ write\(s\) it made stay applied\./, '')} The program was stopped: ${applied} write(s) were applied before it and stay applied; read to see what was recorded.` };
+      // a program fails as a whole when the tracker did not answer, even if it caught the error: nothing of it is kept for later (I-154)
+      if (outage.message !== null) return { ...answer, error: `the tracker did not answer (${outage.message}). The program stopped as a whole: ${applied} write(s) were applied before it, and nothing was kept for later (the writes of a program are not queued). Read to see what was recorded, then run what is missing again.${outage.timedOut === true ? ' The last write timed out: the tracker may only have been slow, so it MAY have been applied and may still be: read before you repeat it. A repeated call gets a new key, so repeating addItem, newWork, newInitiative or ask can create a second record.' : ''}` };
+      return answer;
     } catch (e) {
       log(`execute: the sandbox could not start: ${e instanceof Error ? e.message : String(e)}`);
       return { output: '', applied, error: SANDBOX_UNAVAILABLE };

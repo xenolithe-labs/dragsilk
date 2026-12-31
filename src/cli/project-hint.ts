@@ -7,6 +7,7 @@
 // Otherwise nothing: a list shows every project, a create is asked to say which.
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { qualifyReleaseIn } from '../lib/project-scope.ts';
 import type { RepoSetting } from '../config.ts';
 
 export interface ProjectHint {
@@ -46,5 +47,5 @@ export function findProjectHint(o: { flag: string | null; env: string | null; cw
 
 /** A release name as the server wants it: a full id stays, a bare version gets the project. */
 export function qualifyRelease(raw: string, hint: ProjectHint | null): string {
-  return raw.includes('@') || hint === null ? raw : `${hint.project}@${raw}`;
+  return qualifyReleaseIn(raw, hint?.project ?? null);
 }

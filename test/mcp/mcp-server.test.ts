@@ -13,7 +13,11 @@ import { cleanup, startTestServer, TRACK, trackEnv, writeConfigFile, testConfig,
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { must, releases } from '../graph/kit.ts';
 
-/** The tool list's size budget in tokens (characters / 4). The study (CODE-EXECUTION.md) put three code-mode tools at about 600. */
+/**
+ * The tool list's size budget in tokens (characters / 4). Every session of every agent pays for the whole list before it does anything,
+ * so it is a fixed ceiling, not today's size: a new description or argument has to fit under it or be shortened. The study
+ * (CODE-EXECUTION.md) put three code-mode tools at about 600; the operations behind the tools are found with `search`, not listed here.
+ */
 const TOOL_LIST_BUDGET_TOKENS = 600;
 
 type Text = { content: { type: string; text?: string }[]; isError?: boolean };
@@ -68,7 +72,7 @@ describe('the MCP server against a real tracker server', () => {
     const all = await mcp.callTool({ name: 'search', arguments: { limit: 30 } });
     // every agent mutation and declared read of src/client/agent-ops.ts
     const ops = Object.keys(AGENT_MUTATIONS).length + Object.keys(AGENT_READS).length;
-    expect(text(all)).toMatch(new RegExp(`^${ops} of ${ops} matching \\(${ops} operations in all\\):`));
+    expect(text(all)).toMatch(new RegExp(`^${Math.min(ops, 30)} of ${ops} matching \\(${ops} operations in all\\):`)); // one search shows 30 at most
     const owner = await mcp.callTool({ name: 'search', arguments: { query: 'answerDecision' } });
     expect(text(owner)).toContain('not offered: answerDecision (owner only)');
   });

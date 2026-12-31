@@ -9,6 +9,8 @@ import { stringify } from 'yaml';
 import { reposOf } from '../src/config.ts';
 import { loadInstallation } from '../src/profile/load.ts';
 import { findProjectHint, qualifyRelease, type ProjectHint } from '../src/cli/project-hint.ts';
+import { inProjectOf } from '../src/lib/project-scope.ts';
+import { decisionIdsOf, matchesAbout, matchesKind } from '../src/lib/feed-match.ts';
 import { assertNotWatched, homeIdOf, LIVE_NEO4J_URI, parseEnv, repoRoot } from '../src/env.ts';
 import { checkoutId } from '../src/lib/bugs.ts';
 import { LONG_WAIT_MS, NotReachable, WAIT_MS, findServer, runQuery } from '../src/cli/client.ts';
@@ -29,7 +31,7 @@ import type { BugsFoundBy, Report } from '../src/runs/report.ts';
 import type { RunPage, RunsList } from '../src/runs/read.ts';
 import { extractRaw } from '../src/runs/raw.ts';
 import { evidenceSourceProblem, MAX_EVIDENCE_BYTES } from '../src/lib/evidence-source.ts';
-import { looksLikeOwner, OWNER_BY_COMMENT, OWNER_NAME_MESSAGE } from '../src/lib/names.ts';
+import { agentNameProblem, OWNER_BY_COMMENT } from '../src/lib/names.ts';
 import { answeredWords } from '../src/lib/turns.ts';
 import { parseRecChanges, recChangeWords } from '../src/lib/decision-rec.ts';
 import { activityWords, dayWords, idleWords, mergedWords, type WorkFacts } from '../src/lib/work-facts.ts';
@@ -248,7 +250,8 @@ async function cmdClaim(argv: string[]): Promise<void> {
   const slug = need(positionals[0], 'work slug');
   const agent = need(values.agent, '--agent');
   const lease = values.lease === undefined ? undefined : wholeMinutes(values.lease, '--lease', 0);
-  if (looksLikeOwner(agent)) throw new TrackError(`--agent: ${OWNER_NAME_MESSAGE}`);
+  const nameProblem = agentNameProblem(agent);
+  if (nameProblem !== null) throw new TrackError(`--agent: ${nameProblem}`);
   const r = await T.write({
     command: `claim ${slug} --agent ${agent}`,
     mutation: 'claimWork',
@@ -652,10 +655,7 @@ function projectHint(announce = true): ProjectHint | null {
 const qualify = (raw: string): string => qualifyRelease(raw, projectHint());
 /** True when a release id belongs to the project asked for (no project asked: everything does). */
 const inProject = (releaseId: string | null | undefined): boolean => {
-  const h = projectHint(false);
-  if (h === null || !releaseId) return true;
-  // a release with no project in its id (a database not migrated yet) belongs to every project
-  return !releaseId.includes('@') || releaseId.startsWith(`${h.project}@`);
+  return inProjectOf(projectHint(false)?.project ?? null, releaseId);
 };
 
 interface BundleT {
@@ -1374,8 +1374,6 @@ async function cmdWait(argv: string[]): Promise<void> {
   }
   const asJson = values.json === true;
   const about_ = new Set(about);
-  const isDecision = (c: FeedChange): boolean => c.action.startsWith('decision.') || c.changed.some((x) => x.__typename === 'Decision' || x.__typename === 'Option');
-  const decisionIdsOf = (c: FeedChange): string[] => c.changed.filter((x) => x.__typename === 'Decision' || x.__typename === 'Option').map((x) => x.id.split('/')[0]!);
   const askedDecisions = about.filter((a) => DECISION_RE.test(a));
 
   /** The text to print when something is waiting for the reader now, else null. It changes nothing: `wait` never acknowledges. */
@@ -1390,7 +1388,7 @@ async function cmdWait(argv: string[]): Promise<void> {
     };
     // an entry is about a record when it touched it, or (a decision) when the decision was asked about it (`dragsilk ask --about <slug>`)
     const keep = async (rows: FeedChange[]): Promise<FeedChange[]> => {
-      const kindOk = rows.filter((c) => (what !== 'decision' || isDecision(c)) && (what !== 'comment' || c.action === 'comment'));
+      const kindOk = rows.filter((c) => matchesKind(c, what));
       if (about_.size === 0) return kindOk;
       const decisionIds = [...new Set(kindOk.flatMap(decisionIdsOf))];
       const aboutOf = new Map<string, string[]>();
@@ -1398,7 +1396,7 @@ async function cmdWait(argv: string[]): Promise<void> {
         const d = await read<{ decisions: { id: string; about: { id: string }[] }[] }>(`query($ids: [ID!]) { decisions(where: { id: { in: $ids } }) { id about { __typename ... on Work { id } ... on Item { id } ... on Bug { id } } } }`, { ids: decisionIds });
         for (const x of d.decisions) aboutOf.set(x.id, x.about.map((a) => a.id));
       }
-      return kindOk.filter((c) => c.changed.some((x) => about_.has(x.id) || about_.has(x.id.split('/')[0]!)) || decisionIdsOf(c).some((id) => (aboutOf.get(id) ?? []).some((a) => about_.has(a))));
+      return kindOk.filter((c) => matchesAbout(c, about_, aboutOf));
     };
     const f = await loadFeed(read, false, keep);
     // a decision named with --about that is answered already (its feed entry may be acknowledged long ago): that counts, unless --for feed
@@ -1642,7 +1640,7 @@ async function cmdMcp(argv: string[]): Promise<void> {
   if (positionals.length) throw new Usage(`mcp takes no arguments, not "${positionals[0]!.slice(0, 40)}"`);
   const m = await import('../src/mcp/command.ts');
   const session = values.session ?? process.env['DRAGSILK_SESSION'] ?? null; // read here, once: src/env.ts gains it with I-120
-  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session }));
+  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session, cli: T, project: projectHint(false)?.project ?? null }));
 }
 
 async function cmdInfo(argv: string[]): Promise<void> {

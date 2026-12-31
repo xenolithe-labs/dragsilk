@@ -28,6 +28,7 @@ import { ensureHome, ensureHomeRepository } from '../home.ts';
 import type { App } from '../graph/core.ts';
 import { addEvidence } from '../graph/evidence.ts';
 import { portBusyMessage } from './port-busy.ts';
+import { guardOutput } from '../cli/terminal.ts';
 import { doctorOffProblem, doctorStrictProblem } from '../graph/doctor.ts';
 import { DbDown, Refusal } from '../graph/errors.ts';
 import { buildSchema, SCHEMA_PATH } from '../graph/schema.ts';
@@ -1059,6 +1060,9 @@ export async function startServer(opts: ServerOptions): Promise<Running> {
 }
 
 if (import.meta.main) {
+  // nothing a call, a comment or a path holds reaches the owner's terminal with an escape sequence in it (as `dragsilk` does)
+  guardOutput(process.stdout);
+  guardOutput(process.stderr);
   try {
     const env = parseEnv(process.env);
     for (const line of ensureHome(env)) process.stdout.write(`tracker: ${line}\n`);

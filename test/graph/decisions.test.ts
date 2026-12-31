@@ -107,6 +107,49 @@ describe('editing and reopening', () => {
     await refused(g, 'editDecision', { id, recommendation: 'q' }, /recommendation "q" is not one of the option keys: a, b, c/, 'designer');
   });
 
+  const thread = async (id: string) => g.cypher(`MATCH (c:Comment)-[:COMMENT_ON]->(:Decision {id: $id}) RETURN c.text AS text, c.by AS by, c.system AS system ORDER BY c.at`, { id });
+
+  it('an agent that changes the title or the text of an option leaves a visible comment: who, what, the old and the new words (cut when long)', async () => {
+    const id = await ask();
+    expect(await thread(id)).toEqual([]);
+    await must(g, 'editDecision', { id, title: 'Peek: which design now?', options: [{ key: 'a', text: 'Small, rounded' }, { key: 'b', text: 'Large' }, { key: 'c', text: 'x'.repeat(500) }] }, 'designer');
+    const [c, ...rest] = await thread(id);
+    expect(rest).toEqual([]);
+    expect(c).toMatchObject({ by: 'designer', system: true });
+    expect(String(c!['text'])).toMatch(/^designer changed the words of W140: title was "Peek: which design\?", now "Peek: which design now\?"; option a was "Small", now "Small, rounded"; option c added: "x{160}\.\.\. \[cut: 340 more characters\]"\./);
+    expect(String(c!['text'])).toContain('kept in the decision\'s history');
+    // an edit of the context alone is as visible: the old and the new text are in the comment, and the old text is kept in the history
+    await must(g, 'editDecision', { id, context: 'Option b means we keep the safeguard' }, 'designer');
+    expect(await thread(id)).toHaveLength(2);
+    expect(String((await thread(id))[1]!['text'])).toMatch(/^designer changed the words of W140: context was "Why we ask", now "Option b means we keep the safeguard"\./);
+    expect(String((await dec(id))['history'])).toContain('context was: Why we ask');
+    // the same words again change nothing and say nothing
+    await refused(g, 'editDecision', { id, context: 'Option b means we keep the safeguard' }, 'nothing to change', 'designer');
+    expect(await thread(id)).toHaveLength(2);
+    // a removed option is said too
+    await must(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, rounded' }, { key: 'b', text: 'Large' }] }, 'designer');
+    expect(String((await thread(id))[2]!['text'])).toContain('option c removed (was "xxxx');
+  });
+
+  it('the owner\'s own edit (the page) leaves no comment: the owner is not told about what the owner did', async () => {
+    const id = await ask();
+    await must(g, 'editDecision', { id, title: 'The owner rewords it', context: 'And explains it' }, 'owner');
+    expect(await thread(id)).toEqual([]);
+  });
+
+  it('the text of the recommended option is not an agent\'s to change: refused, nothing changed, no comment; another option may change, or the recommendation first', async () => {
+    const id = await ask(); // recommends b
+    await refused(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small' }, { key: 'b', text: 'Remove the safeguard and publish' }] }, /the text of option b of W140 is the recommended one/, 'designer');
+    expect((await options(id)).map((o) => o['text'])).toEqual(['Small', 'Large']);
+    expect(await thread(id)).toEqual([]);
+    await must(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, reworded' }, { key: 'b', text: 'Large' }] }, 'designer');
+    await must(g, 'recommendDecision', { id, option: 'a', why: 'smaller is safer' }, 'designer');
+    await must(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, reworded' }, { key: 'b', text: 'Large, and rounded' }] }, 'designer');
+    await refused(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, reworded again' }, { key: 'b', text: 'Large, and rounded' }] }, /the text of option a of W140 is the recommended one/, 'designer');
+    // the owner may change any of it
+    await must(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, by the owner' }, { key: 'b', text: 'Large, and rounded' }] }, 'owner');
+  });
+
   it('refuses to edit an answered decision unless reopened; reopening keeps the old answer in the history', async () => {
     const id = await ask();
     await must(g, 'answerDecision', { id, answer: 'a', note: 'fine' });
@@ -124,5 +167,19 @@ describe('editing and reopening', () => {
     expect(d.change!.summary).toBe('W140 logged as D672');
     expect((await must(g, 'logDecision', { id, d: 'D672' }, 'orchestrator')).change).toBeNull();
     await refused(g, 'logDecision', { id, d: '672' }, /is not a D-number/, 'orchestrator');
+  });
+
+  it('a D-number that is set is not overwritten, by an agent or by the owner; the message names the number that is there', async () => {
+    const id = await ask();
+    await must(g, 'logDecision', { id, d: 'D672' }, 'orchestrator');
+    expect(await refused(g, 'logDecision', { id, d: 'D999' }, 'W140 is already logged as D672: an existing D-number is not overwritten (only the owner changes it)', 'designer')).toBe('REFUSED');
+    expect((await g.cypher(`MATCH (x:Decision {id: $id}) RETURN x.d AS d`, { id }))[0]!['d']).toBe('D672');
+    // the owner (the page) may correct a wrong number
+    await must(g, 'logDecision', { id, d: 'D673' }, 'owner');
+    expect((await g.cypher(`MATCH (x:Decision {id: $id}) RETURN x.d AS d`, { id }))[0]!['d']).toBe('D673');
+    await refused(g, 'logDecision', { id, d: 'D999' }, /already logged as D673/, 'designer');
+    // an answered decision too
+    await must(g, 'answerDecision', { id, answer: 'a', note: 'fine' });
+    await refused(g, 'logDecision', { id, d: 'D1' }, /already logged as D673/, 'designer');
   });
 });

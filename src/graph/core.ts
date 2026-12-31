@@ -8,7 +8,7 @@
 import type { Driver } from 'neo4j-driver';
 import type { TrackerConfig } from '../config.ts';
 import { createHash } from 'node:crypto';
-import { looksLikeOwner, OWNER_BY_COMMENT, OWNER_NAME_MESSAGE } from '../lib/names.ts';
+import { agentNameFormatProblem, looksLikeOwner, OWNER_BY_COMMENT, OWNER_NAME_MESSAGE } from '../lib/names.ts';
 import { Refusal, bad, refuse } from './errors.ts';
 import { withRead, withWrite } from '../db/access.ts';
 import type { LoadedProfile } from '../profile/types.ts';
@@ -171,9 +171,12 @@ export function hashArgs(args: unknown): string {
 }
 
 export function checkCaller(c: Caller): { by: string; clientKey: string | null; session: string | null } {
-  const by = typeof c?.by === 'string' ? c.by.trim() : '';
-  if (!by) return bad('"caller.by" must say who is calling');
-  if (by.length > 120 || CONTROL.test(by)) return bad('"caller.by" is not a plain name');
+  const by = typeof c?.by === 'string' ? c.by : '';
+  if (by.trim() === '') return bad('"caller.by" must say who is calling');
+  // the one rule of an agent name (src/lib/names.ts); the page's own two names are plain ASCII and pass it as well. The reserved
+  // names are checked by checkByAllowed, which says which of them this transport may use.
+  const why = agentNameFormatProblem(by);
+  if (why !== null) return bad(`"caller.by": ${why}`);
   const key = c.clientKey ?? null;
   if (key !== null && (typeof key !== 'string' || key.length < 1 || key.length > 200 || CONTROL.test(key))) return bad('"caller.clientKey" must be 1 to 200 plain characters');
   return { by, clientKey: key, session: checkSessionId(c.session) };

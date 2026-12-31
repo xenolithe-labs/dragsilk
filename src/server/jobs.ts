@@ -3,6 +3,7 @@
 // once a day and after an evidence file arrived. Each part is switched on by the caller (the real entry switches all on;
 // a test switches on what it tests). A failure of any of them is written to the Meta node and to stderr; it never
 // fails a mutation.
+import { plainLine } from '../cli/terminal.ts';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -170,6 +171,9 @@ export function startJobs(o: {
       if (errs.some((e) => isDbDown(e) || isAuthRefused(e))) return { kind: 'unreachable', why: "the tracker's database is not reachable" };
       const refusal = errs.find((e) => e.originalError instanceof Refusal || typeof e.extensions?.['code'] === 'string');
       if (refusal) return classify(200, { data: null, errors: [{ message: refusal.message, extensions: { code: refusal.extensions?.['code'] } }] }, name);
+      // the request itself was wrong (a variable of the wrong type, an argument the schema does not have): graphql() answers errors and
+      // no `data` at all, as the HTTP side answers 400. It is this line that is wrong, never a fault of the tracker: set it aside
+      if (errs.length > 0 && r.data === undefined) return classify(400, { errors: [{ message: errs[0]!.message }] }, name);
       if (errs.length > 0) return { kind: 'fault', message: errs[0]!.message };
       return classify(200, { data: r.data }, name);
     },
@@ -182,7 +186,8 @@ export function startJobs(o: {
     if (box.count() === 0) return { sent: 0, refused: 0, left: 0 };
     const r = await replay(box, sender, { budgetMs: 20_000, home: homeIdOf(homeDir) });
     if (r.sent > 0) process.stderr.write(`tracker: sent ${r.sent} call${r.sent === 1 ? '' : 's'} that waited in the outbox\n`);
-    for (const x of r.refused) process.stderr.write(`tracker: refused a call from the outbox (set aside in outbox/refused.jsonl): ${x.command}: ${x.reason}\n`);
+    // the command and the reason hold what an agent wrote: no control or escape character reaches the owner's terminal
+    for (const x of r.refused) process.stderr.write(`tracker: refused a call from the outbox (set aside in outbox/refused.jsonl): ${plainLine(x.command, 120)}: ${plainLine(x.reason, 300)}\n`);
     return { sent: r.sent, refused: r.refused.length, left: r.left };
   };
 

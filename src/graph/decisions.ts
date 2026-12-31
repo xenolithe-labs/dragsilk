@@ -167,6 +167,31 @@ export async function undoDecision(tx: Tx, ctx: Ctx, u: { id: string; prev: { st
   return [`decision:${u.id}`];
 }
 
+/** The most characters of one old or new text in the comment an edit leaves on a decision. */
+const REWORD_CUT = 160;
+/** The most changed parts the comment lists: the rest is counted. */
+const REWORD_PARTS = 8;
+const clip = (t: string): string => {
+  const one = t.replace(/\s+/g, ' ').trim();
+  return one.length > REWORD_CUT ? `${one.slice(0, REWORD_CUT)}... [cut: ${one.length - REWORD_CUT} more characters]` : one;
+};
+
+/** "<who> changed the words of W12: title was "A", now "B"; option b was "X", now "Y"; option c added: "Z"; option d removed; context was "C", now "D"." */
+function rewordWords(by: string, d: DecisionRow, title: string, options: OptionInput[], context: string): string {
+  const parts: string[] = [];
+  if (title !== d.title) parts.push(`title was "${clip(d.title)}", now "${clip(title)}"`);
+  for (const o of d.options) {
+    const now = options.find((n) => n.key === o.key);
+    if (!now) parts.push(`option ${o.key} removed (was "${clip(o.text)}")`);
+    else if (now.text !== o.text) parts.push(`option ${o.key} was "${clip(o.text)}", now "${clip(now.text)}"`);
+  }
+  for (const n of options) if (!d.options.some((o) => o.key === n.key)) parts.push(`option ${n.key} added: "${clip(n.text)}"`);
+  if (context !== d.context) parts.push(`context was "${clip(d.context) || '(none)'}", now "${clip(context) || '(none)'}"`);
+  const shown = parts.slice(0, REWORD_PARTS);
+  const more = parts.length > shown.length ? `; and ${parts.length - shown.length} more changes` : '';
+  return `${by} changed the words of ${d.id}: ${shown.join('; ')}${more}. The earlier words are kept in the decision's history. What you read before may not be what is there now.`;
+}
+
 const stamp = (iso: string): string => iso.slice(0, 16).replace('T', ' ');
 
 export function editDecision(
@@ -190,12 +215,21 @@ export function editDecision(
       fields.push('options');
       was.push(`options were: ${d.options.map((o) => `${o.key}=${o.text}`).join('; ') || 'none'}`);
     }
+    // an agent changes the words under the owner's eyes: the recommended option's text is not the agent's to change (the owner read
+    // "accept this" next to it), and every other change of the title or of an option says so in the decision's own thread
+    const reworded = d.options.filter((o) => options.some((n) => n.key === o.key && n.text !== o.text)).map((o) => o.key);
+    if (!ctx.isOwner && d.recommendation && reworded.includes(d.recommendation)) {
+      return refuse(`the text of option ${d.recommendation} of ${d.id} is the recommended one and does not change under the owner's eyes: recommend another option first (dragsilk decision ${d.id} --rec <option> --why "<reason>"), or ask the owner`);
+    }
     const rec = a.recommendation == null ? d.recommendation : a.recommendation.trim();
     if (rec && !options.some((o) => o.key === rec)) return bad(`recommendation "${rec.slice(0, 40)}" is not one of the option keys: ${options.map((o) => o.key).join(', ') || 'none'}`);
     // never silent: a recommendation moves only through recommendDecision (reason required, owner told)
     if (rec !== d.recommendation) return refuse(`change the recommendation on its own with --rec and --why: dragsilk decision ${d.id} --rec <option> --why "<reason>" (an edit of the words or options does not move it)`);
     const context = a.context == null ? d.context : (optText(a.context, 'context', 50000) ?? '').trim();
-    if (context !== d.context) fields.push('context');
+    if (context !== d.context) {
+      fields.push('context');
+      was.push(`context was: ${d.context || '(none)'}`);
+    }
     if (reopen && d.status === 'answered') {
       fields.push('answer');
       was.push(`answer was: ${d.answer ? `option ${d.answer}` : 'a free answer'}${d.answerNote ? `, "${d.answerNote}"` : ''} (answered ${d.answeredAt ? stamp(d.answeredAt) : 'earlier'})`);
@@ -214,6 +248,14 @@ export function editDecision(
         if (have) await tx.exec(`MATCH (n:Option {id: $oid}) SET n.text = $text, n.position = toInteger($pos)`, { oid: `${d.id}/${o.key}`, text: o.text, pos: i + 1 });
         else await createOptions(tx, d.id, [o], i + 1);
       }
+    }
+    if (!ctx.isOwner && (title !== d.title || optionsChanged || context !== d.context)) {
+      // the entry the owner gets, as recommendDecision leaves one: who changed what, the old words and the new, cut
+      const words = rewordWords(ctx.by, d, title, options, context);
+      await tx.exec(
+        `MATCH (t:Decision {id: $id}) CREATE (c:Comment:Record {id: $cid, uid: $cuid, text: $text, at: datetime($now), by: $by, system: true}) CREATE (c)-[:COMMENT_ON]->(t)`,
+        { id: d.id, cid: `CM-${ctx.n}`, cuid: `comment:CM-${ctx.n}`, text: words, now: ctx.now, by: ctx.by },
+      );
     }
     if (optionsChanged || rec !== d.recommendation) {
       await tx.exec(`MATCH (:Decision {id: $id})-[r:RECOMMENDS]->(:Option) DELETE r`, { id: d.id });
@@ -278,6 +320,8 @@ export function logDecision(app: App, a: { id: string; d: string; caller: Caller
     if (!D_RE.test(d)) return bad(`"${d.slice(0, 20)}" is not a D-number (D672)`);
     const cur = await tx.one(`MATCH (x:Decision {id: $id}) RETURN x.d AS d`, { id: dec.id });
     if (cur?.['d'] === d) return { skipped: true, id: dec.id, message: `${dec.id} is already logged as ${d}` };
+    // the D-number links a decision to the owner's decision log: an agent does not overwrite one that is set (it has no undo); the owner may
+    if (!ctx.isOwner && typeof cur?.['d'] === 'string' && cur['d'] !== '') return refuse(`${dec.id} is already logged as ${cur['d']}: an existing D-number is not overwritten (only the owner changes it)`);
     await tx.exec(`MATCH (x:Decision {id: $id}) SET x.d = $d`, { id: dec.id, d });
     return { action: 'decision.log', summary: `${dec.id} logged as ${d}`, from: cur?.['d'] ?? null, to: d, touched: [dec.uid] };
   });
