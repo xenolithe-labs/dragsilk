@@ -870,15 +870,15 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(text(reopen)).toMatch(/^refused \(REFUSED\): editDecision: the argument reopen is not offered to agents \(/);
     });
 
-    it('once the owner answered in the page, the agent reads the answer and can still log the D-number; the answer itself stays', async () => {
+    it('once the owner answered in the page, the agent reads the answer; the D-number that is set stays; the answer itself stays', async () => {
       await must(g, 'answerDecision', { id: w, answer: 'b', note: 'graph' }, 'owner');
       const d = (await decision(mcp, w)).json;
       expect(d).toMatchObject({ status: 'answered', answer: 'b', answerNote: 'graph', d: 'D4242' });
-      expect((await write(mcp, 'logDecision', { id: w, d: 'D4243' })).isError).toBeFalsy();
+      expect(text(await write(mcp, 'logDecision', { id: w, d: 'D4243' }))).toBe(`refused (REFUSED): ${w} is already logged as D4242: an existing D-number is not overwritten. Nothing was recorded.`);
       const late = await write(mcp, 'recommendDecision', { id: w, option: 'a', why: 'too late' });
       expect(text(late)).toMatch(/^refused \(REFUSED\): .*already answered/);
       expect((await write(mcp, 'editDecision', { id: w, title: 'x' })).isError).toBe(true); // answered: the resolver refuses an edit without reopen
-      expect((await decision(mcp, w)).json).toMatchObject({ status: 'answered', answer: 'b', d: 'D4243' });
+      expect((await decision(mcp, w)).json).toMatchObject({ status: 'answered', answer: 'b', d: 'D4242' });
     });
 
     it('everything is recorded as the agent of the call', async () => {

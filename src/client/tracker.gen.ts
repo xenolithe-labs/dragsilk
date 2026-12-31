@@ -62,7 +62,7 @@ export interface Tracker {
   renewLease(a: { id: string; minutes?: number }): Promise<Done>;
   /** Acknowledge owner changes you read in feed, by their numbers (ownerNs, at most one page). The owner can no longer undo them. All is not offered; a program (execute) cannot call it. */
   acknowledge(a?: { ownerNs?: number[]; all?: boolean; note?: string }): Promise<Done>;
-  /** Record the D-number of a decision (D672). */
+  /** Record the D-number of a decision (D672). Any agent may; a decision that has a D-number keeps it (refused). */
   logDecision(a: { id: string; d: string }): Promise<Done>;
   /** Change a decision: title, options (the whole list), context. It never moves the recommendation (recommendDecision does), and the text of the recommended option is not changed. A changed title or option text leaves a comment the owner sees. Not reopen. */
   editDecision(a: { id: string; title?: string; options?: OptionInput[]; recommendation?: string; context?: string; reopen?: boolean }): Promise<Done>;

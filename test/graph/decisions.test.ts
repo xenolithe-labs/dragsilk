@@ -163,4 +163,15 @@ describe('editing and reopening', () => {
     expect((await must(g, 'logDecision', { id, d: 'D672' }, 'orchestrator')).change).toBeNull();
     await refused(g, 'logDecision', { id, d: '672' }, /is not a D-number/, 'orchestrator');
   });
+
+  it('a D-number that is set is not overwritten, by an agent or by the owner; the message names the number that is there', async () => {
+    const id = await ask();
+    await must(g, 'logDecision', { id, d: 'D672' }, 'orchestrator');
+    expect(await refused(g, 'logDecision', { id, d: 'D999' }, 'W140 is already logged as D672: an existing D-number is not overwritten', 'designer')).toBe('REFUSED');
+    await refused(g, 'logDecision', { id, d: 'D999' }, /already logged as D672/, 'owner');
+    expect((await g.cypher(`MATCH (x:Decision {id: $id}) RETURN x.d AS d`, { id }))[0]!['d']).toBe('D672');
+    // an answered decision too
+    await must(g, 'answerDecision', { id, answer: 'a', note: 'fine' });
+    await refused(g, 'logDecision', { id, d: 'D1' }, /already logged as D672/, 'designer');
+  });
 });

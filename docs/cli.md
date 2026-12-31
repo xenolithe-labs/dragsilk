@@ -112,7 +112,7 @@ A fact that your model took from the text of a record. It is marked "extracted",
 | `link <I-id> <work-slug\|BUG-id\|W-id>`, `unlink ...` | Ties work, a bug or a decision to an item, or takes it away. | `dragsilk link I-003 W2` |
 | `archive <id>`, `restore <id>` | Takes a record out of the working lists, or back. | `dragsilk archive cart-page` |
 | `decision <W-id> --answer <key> --note "..."` | Records an answer the owner gave outside the page, as "owner, by comment". See [who may do what](#who-may-do-what). | `dragsilk decision W2 --answer a --note "owner, by comment"` |
-| `decision <W-id> --d D<number>` | Logs the D-number of an answered decision. | `dragsilk decision W2 --d D100` |
+| `decision <W-id> --d D<number>` | Logs the D-number of a decision. Any agent may. A decision that has one keeps it: a different number is refused with the one that is set. | `dragsilk decision W2 --d D100` |
 | `decision <W-id> [--question Q] [--option a=...]... [--context C \| --context-file P] [--reopen]` | Edits a decision. An edit never moves the recommendation, and an agent cannot change the text of the recommended option. When an agent changes the title or an option's text, the decision gets a comment that says who, what and the old and new words. | `dragsilk decision W2 --question "Which password hash?"` |
 | `decision <W-id> --rec <option> --why "<reason>"` | Changes the recommendation of an open decision. The old one, the day, who and the reason are kept, and the owner gets a comment. | `dragsilk decision W2 --rec b --why "bcrypt is simpler here"` |
 | `ack <n>...` or `ack --all` | Acknowledges what `feed` showed. | `dragsilk ack --all` |
