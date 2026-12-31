@@ -1,5 +1,6 @@
-// Where requests may come from. Two rules, both about addresses, both IPv4 only (the network listener is IPv4: 0.0.0.0 on
-// macOS, each private IPv4 address of this computer elsewhere (`privateIpv4Addresses`), never :: , so an IPv6 peer cannot connect at all):
+// Where requests may come from. Two rules, both about addresses, both IPv4 only. The network listener is IPv4 (0.0.0.0 on macOS,
+// each private IPv4 address of this computer on every other platform, see `privateIpv4Addresses`) and never on ::, so an IPv6
+// peer cannot connect at all:
 //   * the PEER (who connects) is this computer (127.0.0.0/8) or a private address of the home network
 //     (10/8, 172.16/12, 192.168/16, 169.254/16 link-local). Anyone else is dropped before a byte is read.
 //   * the LOCAL address (which address of this computer was dialled) is loopback or a private one. A public address of this
@@ -82,12 +83,17 @@ export function classifyPeer(remote: string | undefined, local: string | undefin
  * property that tells a virtual interface from a real one (os.networkInterfaces() gives address, netmask, family, mac, internal,
  * cidr, scopeid), so the name decides. Their networks are never adopted as home networks, and in the per-address mode they are
  * not listened on unless the owner names their network in `home_networks` by hand.
- *   Linux:  docker0 and other docker<n>, br-<id> (compose networks), veth*, virbr* (libvirt), lxcbr*, lxdbr*, podman*, cni*, flannel*,
- *           tun*, tap*, wg* (WireGuard)
- *   macOS:  utun* (VPNs), bridge* (VM shared networks, Internet Sharing), vmnet* (VMware), vboxnet* (VirtualBox, also on Linux)
+ *   containers:  docker<n>, docker_gwbridge (Swarm), br-<id> (compose), veth*, podman*, nerdctl*, cni*, flannel*, cilium_*, weave,
+ *                kube-bridge
+ *   VMs:         virbr*, vnet<n> (libvirt), lxcbr*, lxdbr*, incusbr* (Incus), vmnet<n> (VMware), vboxnet<n> (VirtualBox),
+ *                bridge<n> (macOS: Thunderbolt Bridge bridge0, Internet Sharing and VM shared networks bridge100)
+ *   tunnels:     tun<n>, tap<n>, utun<n> (macOS), wg* (WireGuard; wg-quick names it after its file, wg-home), ppp<n>, ipsec<n>,
+ *                cscotun* (Cisco AnyConnect), gpd<n> (GlobalProtect), nordlynx (NordVPN), proton<n> (Proton VPN), zt* (ZeroTier),
+ *                tailscale* (Tailscale on Linux)
  * A bridge the owner made for the home LAN itself (`br0` on a server) is not on the list: `br-` needs the dash, as Docker names them.
+ * A wg-quick interface named after a file that does not start with `wg` (`home`) cannot be told by name.
  */
-const VIRTUAL_INTERFACE = /^(docker\d|br-|veth|virbr|lxcbr|lxdbr|podman|cni|flannel|tun\d|tap\d|wg\d|utun\d|bridge\d|vmnet\d|vboxnet\d)/;
+const VIRTUAL_INTERFACE = /^(docker\d|docker_gwbridge|br-|veth|podman|nerdctl|cni|flannel|cilium_|weave|kube-bridge|virbr|vnet\d|lxcbr|lxdbr|incusbr|vmnet\d|vboxnet\d|bridge\d|tun\d|tap\d|utun\d|wg|ppp\d|ipsec\d|cscotun|gpd\d|nordlynx|proton\d|zt|tailscale)/;
 export const isVirtualInterface = (name: string): boolean => VIRTUAL_INTERFACE.test(name);
 
 const isV4 = (i: NetworkInterfaceInfo): boolean => i.family === 'IPv4' || (i.family as unknown) === 4;
@@ -212,11 +218,22 @@ export class Lan {
         }
       }
       // a link-local address (169.254.x.x: no DHCP answer, or a direct cable) goes last: the self-check and the first pairing address are the
-      // one a phone on the home network can reach (it stays in the list for a direct cable)
+      // one a phone on the home network can reach (it stays in the list for a direct cable on a real interface, a USB Ethernet adapter;
+      // macOS Thunderbolt Bridge is bridge0, a virtual interface here: its network counts only when named in home_networks)
       list.sort((a, b) => Number(a.address.startsWith('169.254.')) - Number(b.address.startsWith('169.254.')));
       this.addrs = { at: now, list };
     }
     return this.addrs.list;
+  }
+
+  /** Read the addresses again at the next question (the network listener re-read them: both lists stay the same). */
+  invalidate(): void {
+    this.addrs = null;
+  }
+
+  /** The network of this computer's interface that `address` is on, or null (the refusal notice names a network, not an address). */
+  subnetFor(address: string): string | null {
+    return this.interfacesNow().find((i) => inSubnet(address, i.subnet))?.subnet ?? null;
   }
 
   /** The networks this computer is on now (private ones of real interfaces: a virtual bridge or tunnel is not a network it is on). */

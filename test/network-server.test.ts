@@ -547,6 +547,7 @@ describe('limits of the network listener', () => {
     const servers = S.srv.lanServers();
     // macOS: one listener on 0.0.0.0. Elsewhere: one per private IPv4 address of this computer (Linux refuses 0.0.0.0 beside 127.0.0.1)
     const hosts = servers.map((s) => (s.address() as AddressInfo).address).sort();
+    expect(servers.length, 'no network listener: on every platform but macOS this needs a private IPv4 address on this computer').toBeGreaterThan(0);
     expect(hosts).toEqual(process.platform === 'darwin' ? ['0.0.0.0'] : privateIpv4Addresses().sort());
     for (const s of servers) {
       expect((s.address() as AddressInfo).port).toBe(P);
@@ -670,6 +671,13 @@ describe('addresses that are refused', () => {
     await expect(call(P, 'GET', '/pair', { as: 'routed', host: `${MAC_LAN}:${P}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
     await expect(call(P, 'GET', '/pair/hello', { as: 'routed', host: `${MAC_LAN}:${P}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
     expect((await call(P, 'GET', '/pair/hello', { as: 'phone', host: `${MAC_LAN}:${P}` })).text).toBe('dragsilk');
+    // the owner can see it: the network status names the network (not the address), when and why, once on stderr
+    const st = (await call(P, 'GET', '/api/network')).json();
+    expect(st.lastRefused).toMatchObject({ network: '10.20.0.0/24', reason: 'its network is not a home network', hint: 'add this network to home_networks if it is yours' });
+    expect(Date.parse(st.lastRefused.at)).toBeGreaterThan(Date.now() - 60_000);
+    expect(JSON.stringify(st)).not.toContain('10.20.0.5');
+    const lines = printed.join('').split('\n').filter((l) => l.includes('a device on 10.20.0.0/24 was refused'));
+    expect(lines).toEqual(['tracker: a device on 10.20.0.0/24 was refused: its network is not a home network. Add this network to home_networks if it is yours.']);
   });
   it(`the start text has the ${LOCAL} name first, then the addresses, the macOS prompt, the off switch, a QR of the plain address and no secret`, () => {
     const text = networkStartupText({ on: true, addresses: [`test-mac${LOCAL}:${P}`, `${MAC_LAN}:${P}`], locked: false });
@@ -927,6 +935,33 @@ describe('the network listeners under failure', () => {
     }
   });
 
+  it('a failure to re-read the addresses in "home networks" or the self-check is told in the answer, not a 500; the list is saved', async () => {
+    const PF = await systemPort();
+    let fail = false;
+    const s = await start(PF, {
+      network: true,
+      bindAddresses: () => {
+        if (fail) throw new Error('interfaces could not be read');
+        return [];
+      },
+    });
+    try {
+      fail = true;
+      const home = await call(PF, 'POST', '/api/network/home', { host: `127.0.0.1:${PF}`, headers: PAGE_MAC, body: '{"add":"10.9.0.0/24"}' });
+      expect(home.status).toBe(200);
+      expect(home.json()).toMatchObject({ listenerProblem: "could not re-read this computer's addresses: interfaces could not be read" });
+      expect(s.homeNetworks()).toContain('10.9.0.0/24');
+      const check = await call(PF, 'POST', '/api/network/check', { host: `127.0.0.1:${PF}`, headers: PAGE_MAC });
+      expect(check.status).toBe(200);
+      expect(check.json().listenerProblem).toMatch(/interfaces could not be read/);
+      expect(check.json().selfCheck).not.toBeNull();
+      fail = false;
+      expect((await call(PF, 'POST', '/api/network/check', { host: `127.0.0.1:${PF}`, headers: PAGE_MAC })).json().listenerProblem).toBeUndefined();
+    } finally {
+      await s.close();
+    }
+  });
+
   it('an error a listener reports after its start (accept failing with EMFILE) is one line, not a crash; both listeners keep answering', async () => {
     const before = printed.length;
     const emfile = Object.assign(new Error('accept EMFILE'), { code: 'EMFILE' });
@@ -941,6 +976,8 @@ describe('the network listeners under failure', () => {
     const gate = new Promise<void>((r) => (release = r));
     let reached: () => void = () => undefined;
     const binding = new Promise<void>((r) => (reached = r));
+    let offQueued: () => void = () => undefined;
+    const queuedOff = new Promise<void>((r) => (offQueued = r));
     const s = await start(PF, {
       network: false,
       bindAddresses: async () => {
@@ -948,13 +985,16 @@ describe('the network listeners under failure', () => {
         await gate; // the "on" is still binding
         return [];
       },
+      networkQueued: (what: 'on' | 'off') => void (what === 'off' && offQueued()),
     });
     try {
       const switchTo = (on: boolean): Promise<Out> => call(PF, 'POST', '/api/network', { host: `127.0.0.1:${PF}`, headers: PAGE_MAC, body: JSON.stringify({ on }) });
       const on = switchTo(true);
       await binding;
       const off = switchTo(false);
-      await new Promise((r) => setTimeout(r, 200)); // the "off" has reached the server
+      // no sleep: the gate opens when the "off" is in the queue behind the "on", or when it was answered without waiting for the
+      // "on" (the old rule: it saw the network still off and did nothing; the "on" then ended on)
+      await Promise.race([queuedOff, off.then(() => undefined)]);
       release();
       expect((await on).status).toBe(200);
       expect((await off).json()).toMatchObject({ on: false });
@@ -971,7 +1011,11 @@ describe('the network listeners under failure', () => {
 // ───────────────────────────── one listener per address (the Linux way) ─────────────────────────────
 // Linux answers EADDRINUSE to 0.0.0.0 beside 127.0.0.1 on one port, so there the network listener listens on each private address.
 // These tests force that way on every platform (networkBind), so a macOS run covers it too.
-describe.skipIf(!REAL_LAN)('the network listener on each address', () => {
+describe('the network listener on each address', () => {
+  beforeAll(() => {
+    // not skipped: a pass here must mean the per-address listeners were exercised
+    if (!REAL_LAN) throw new Error('these tests need a private IPv4 address on this computer (a LAN, Wi-Fi or container network), and none was found');
+  });
   const dial = (host: string, port: number): Promise<string> =>
     new Promise((done) => {
       const s = connect({ host, port, timeout: 1500 }, () => {
@@ -1036,6 +1080,19 @@ describe.skipIf(!REAL_LAN)('the network listener on each address', () => {
       expect(s.lanServers()).toEqual([]);
       expect(await dial(REAL_LAN!, PE)).toBe('ECONNREFUSED');
       expect(await dial('127.0.0.1', PE)).toBe('open');
+    } finally {
+      await s.close();
+    }
+  });
+
+  // macOS only: Linux refuses the 0.0.0.0 listener beside 127.0.0.1 (the reason for the per-address mode), so the wildcard cannot start there
+  it.runIf(process.platform === 'darwin')('macOS (0.0.0.0): a connection on the network listener whose addresses say loopback is dropped, the computer is answered', async () => {
+    const PE = await systemPort();
+    const s = await start(PE, { networkBind: 'wildcard', peerOverride: () => ({ remote: '127.0.0.1', local: '127.0.0.1' }) });
+    try {
+      expect(s.lanServers().map((x) => (x.address() as AddressInfo).address)).toEqual(['0.0.0.0']);
+      await expect(call(PE, 'GET', '/api/network', { to: REAL_LAN!, host: `127.0.0.1:${PE}` })).rejects.toThrow(/socket hang up|ECONNRESET/);
+      expect((await call(PE, 'GET', '/api/network', { host: `127.0.0.1:${PE}` })).status).toBe(200);
     } finally {
       await s.close();
     }

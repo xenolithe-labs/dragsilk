@@ -129,8 +129,13 @@ describe('peer rules', () => {
   });
 
   it('virtual bridges, tunnels and VM networks are known by name; real interfaces and a bridge made for the LAN itself are not', () => {
-    for (const n of ['docker0', 'docker1', 'br-3f2a9c1d0e4b', 'veth1a2b3c', 'virbr0', 'lxcbr0', 'lxdbr0', 'podman0', 'cni0', 'flannel.1', 'tun0', 'tap0', 'wg0', 'utun3', 'bridge0', 'bridge100', 'vmnet8', 'vboxnet0']) expect(isVirtualInterface(n), n).toBe(true);
-    for (const n of ['en0', 'en1', 'eth0', 'wlan0', 'wlp2s0', 'enp3s0', 'br0', 'lo', 'lo0', 'awdl0', 'tunnel', 'wgx']) expect(isVirtualInterface(n), n).toBe(false);
+    const virtual = [
+      ...['docker0', 'docker1', 'docker_gwbridge', 'br-3f2a9c1d0e4b', 'veth1a2b3c', 'podman0', 'nerdctl0', 'cni0', 'flannel.1', 'cilium_host', 'weave', 'kube-bridge'],
+      ...['virbr0', 'vnet0', 'lxcbr0', 'lxdbr0', 'incusbr0', 'vmnet8', 'vboxnet0', 'bridge0', 'bridge100'],
+      ...['tun0', 'tap0', 'utun3', 'wg0', 'wg-home', 'wgvpn', 'ppp0', 'ipsec0', 'cscotun0', 'gpd0', 'nordlynx', 'proton0', 'zt7nnig26', 'tailscale0'],
+    ];
+    for (const n of virtual) expect(isVirtualInterface(n), n).toBe(true);
+    for (const n of ['en0', 'en1', 'eth0', 'eno1', 'enp3s0', 'enp0s31f6', 'wlan0', 'wlp2s0', 'br0', 'bond0', 'lo', 'lo0', 'awdl0', 'tunnel', 'vnetx', 'bridge']) expect(isVirtualInterface(n), n).toBe(false);
   });
 });
 
