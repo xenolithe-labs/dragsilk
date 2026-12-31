@@ -315,7 +315,9 @@ function prePushRanges(repo: string, remote: string, stdin: string): { tip: stri
   for (const line of stdin.split('\n').map((l) => l.trim()).filter(Boolean)) {
     const [, localSha, , remoteSha] = line.split(/\s+/) as [string, string, string, string];
     if (ZERO.test(localSha)) continue;
-    const range = ZERO.test(remoteSha) ? [localSha, '--not', `--remotes=${remote}`] : [`${remoteSha}..${localSha}`];
+    // A commit the remote already has on any branch is not being published by this push (a pull request merged on the host
+    // comes back through `git merge origin/main` with the host's own committer).
+    const range = [localSha, '--not', ...(ZERO.test(remoteSha) ? [] : [remoteSha]), `--remotes=${remote}`];
     out.push({ tip: localSha, commits: git(repo, ['rev-list', ...range]).split('\n').filter(Boolean) });
   }
   return out;
