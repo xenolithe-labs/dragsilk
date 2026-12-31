@@ -224,7 +224,6 @@ export class Tracker {
     const live: Record<string, string | null> = {};
     const results: WriteResult[] = [];
     let queueing = base === null || this.down !== null || this.outbox.count() > 0;
-    const pendingLines: OutboxLine[] = [];
     const keys = specs.map((s) => s.key ?? newClientKey());
     for (const [i, spec] of specs.entries()) {
       const key = keys[i]!;
@@ -246,37 +245,72 @@ export class Tracker {
         }
         queueing = true;
       }
-      // R3-6: a DRAGSILK_URL where nothing answers gets nothing queued, unless it is this data home's own server address
-      if (this.down !== null && this.env.url !== null) this.refuseDeadForeignUrl(this.env.url);
       // from here on every spec waits in the outbox, in order
       const by = checkAgentName(spec.by ?? (spec.byFromWork ? (this.env.by ?? this.outbox.agents()[spec.byFromWork] ?? null) : (this.env.by ?? 'agent')));
-      const line: OutboxLine = {
-        v: 1,
-        at: new Date().toISOString(),
-        command: spec.command,
-        mutation: spec.mutation,
-        variables: spec.variables,
-        by,
-        ...(by === null && spec.byFromWork ? { byFromWork: spec.byFromWork } : {}),
-        clientKey: key,
-        ...(spec.provides ? { provides: true } : {}),
-        ...this.sessionOf(),
-        home: this.homeId,
-      };
-      pendingLines.push(line);
-      const pending = (await this.outbox.append([line])) as number;
-      const r: WriteResult = { queued: true, pending };
+      const kept = await this.keepLine(spec, key, by, this.sessionOf().session);
+      const r: WriteResult = { queued: true, pending: kept.pending };
       results.push(r);
       if (!spec.quiet) {
-        const behind = this.down === null ? (this.stuck ?? 'earlier saved calls are still waiting') : null;
         this.note(
-          `${behind === null ? this.notReachableText(this.reason) : `the tracker answers, but earlier saved calls in the outbox could not be sent yet (${behind}), so this one waits behind them`}. This report was saved to the outbox (outbox/calls.jsonl, ${pending} waiting) and will be sent ${behind === null ? 'when the tracker is back' : 'with the others'}: the next command that reaches the tracker sends it, and so does the server when it starts.`,
+          `${kept.behind === null ? this.notReachableText(this.reason) : `the tracker answers, but earlier saved calls in the outbox could not be sent yet (${kept.behind}), so this one waits behind them`}. This report was saved to the outbox (outbox/calls.jsonl, ${kept.pending} waiting) and will be sent ${kept.behind === null ? 'when the tracker is back' : 'with the others'}: the next command that reaches the tracker sends it, and so does the server when it starts.`,
         );
-        process.stdout.write(`${outboxLine(spec.command, pending, behind)}\n`);
+        process.stdout.write(`${outboxLine(spec.command, kept.pending, kept.behind)}\n`);
       }
       await each?.(i, r);
     }
     return results;
+  }
+
+  /**
+   * Put one call in the outbox: the rules of every command that cannot reach the tracker. A DRAGSILK_URL where nothing answers gets
+   * nothing queued unless it is this data home's own address (R3-6); the line carries the data home (N-6), the agent, the session and
+   * the call's clientKey, so a replay into another data folder sets it aside (OTHER_HOME, NO_HOME) and a call that was applied after
+   * all is applied once. Says nothing: the caller words it.
+   */
+  private async keepLine(spec: WriteSpec, key: string, by: string | null, session: string | undefined): Promise<{ pending: number; behind: string | null }> {
+    if (this.down !== null && this.env.url !== null) this.refuseDeadForeignUrl(this.env.url);
+    const line: OutboxLine = {
+      v: 1,
+      at: new Date().toISOString(),
+      command: spec.command,
+      mutation: spec.mutation,
+      variables: spec.variables,
+      by,
+      ...(by === null && spec.byFromWork ? { byFromWork: spec.byFromWork } : {}),
+      clientKey: key,
+      ...(spec.provides ? { provides: true } : {}),
+      ...(session !== undefined ? { session } : {}),
+      home: this.homeId,
+    };
+    const pending = (await this.outbox.append([line])) as number;
+    return { pending, behind: this.down === null ? (this.stuck ?? 'earlier saved calls are still waiting') : null };
+  }
+
+  /**
+   * The MCP server's door to the outbox (I-154): the typed client could not reach the tracker, or earlier calls are still waiting.
+   * The same checks and the same line as a command line write that cannot be sent; nothing is printed (stdout is the protocol).
+   * `why` is what the client saw (null: the tracker answers, but earlier calls are waiting and this one goes behind them).
+   */
+  async keepForLater(call: { command: string; mutation: string; variables: Record<string, unknown>; by: string; clientKey: string; session?: string }, why: string | null): Promise<{ pending: number; behind: string | null }> {
+    this.refuseForeignWrite();
+    if (why !== null) this.down = why;
+    const by = checkAgentName(call.by);
+    return this.keepLine({ command: call.command, mutation: call.mutation, variables: call.variables, by }, call.clientKey, by, call.session);
+  }
+
+  /**
+   * Before an MCP write is sent: send what is waiting in the outbox (the command line does it before every command). The reason the
+   * waiting calls are still stuck, or null when nothing waits and this call may go first.
+   */
+  async waitingBehind(): Promise<string | null> {
+    // this process stays up for hours: what it saw before is not what is true now
+    this.down = null;
+    this.stuck = null;
+    if (this.outbox.count() === 0) return null;
+    this.replayDone = false;
+    await this.replayFirst();
+    if (this.outbox.count() === 0) return null;
+    return this.stuck ?? (this.down !== null ? this.down : 'earlier saved calls are still waiting');
   }
 
   /** I-120: the session every write carries, from DRAGSILK_SESSION (none: the field is left out). */

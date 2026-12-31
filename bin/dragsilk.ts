@@ -1642,7 +1642,7 @@ async function cmdMcp(argv: string[]): Promise<void> {
   if (positionals.length) throw new Usage(`mcp takes no arguments, not "${positionals[0]!.slice(0, 40)}"`);
   const m = await import('../src/mcp/command.ts');
   const session = values.session ?? process.env['DRAGSILK_SESSION'] ?? null; // read here, once: src/env.ts gains it with I-120
-  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session }));
+  await plain(() => m.runMcp({ config: T.config, url: env.url, port: T.config.port ?? PORT_MIN, homeId: homeIdOf(env.homeDir), by: values.agent ?? env.by ?? 'agent', session, cli: T }));
 }
 
 async function cmdInfo(argv: string[]): Promise<void> {

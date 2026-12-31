@@ -8,7 +8,7 @@
 // The limits are the settings `sandbox_*` (src/sandbox/limits.ts); the tool is offered only when `mcp_execute_enabled`
 // is true. See docs/mcp.md.
 import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../client/agent-ops.ts';
-import type { Tracker } from '../client/tracker.gen.ts';
+import { TrackerUnreachable, type Tracker } from '../client/tracker.gen.ts';
 import { sandboxLimitsOf, type SandboxSettings } from '../sandbox/limits.ts';
 import { runProgram, type SandboxCall, type SandboxResult } from '../sandbox/run.ts';
 
@@ -57,12 +57,20 @@ function refusalOf(op: string): Error {
  * The sandbox's one seam, bound to `client`: a name of the agent table with an object of arguments runs that one
  * function; anything else is refused before anything is sent. `onWrite` counts this program's applied writes.
  */
-export function bridge(client: Tracker, onWrite: () => void): SandboxCall {
+export function bridge(client: Tracker, onWrite: () => void, outage?: { message: string | null }): SandboxCall {
   const fns = client as unknown as Record<string, (a: Record<string, unknown>) => Promise<unknown>>; // the generated functions, by name (bind() makes one per table entry)
   return async (op, args) => {
     if (!OFFERED.has(op)) throw refusalOf(op);
     if (args !== null && (typeof args !== 'object' || Array.isArray(args))) throw refused(`${op}: the arguments must be one object`, 'BAD_INPUT');
-    const answer = await fns[op]!((args ?? {}) as Record<string, unknown>);
+    // the tracker did not answer once: nothing more of this program is sent (the program ends as a whole, see programRunner)
+    if (outage?.message) throw refused('the tracker did not answer earlier in this program: nothing more was sent', 'UNREACHABLE');
+    let answer: unknown;
+    try {
+      answer = await fns[op]!((args ?? {}) as Record<string, unknown>);
+    } catch (e) {
+      if (outage !== undefined && e instanceof TrackerUnreachable) outage.message = e.message;
+      throw e;
+    }
     if (Object.hasOwn(AGENT_MUTATIONS, op)) onWrite();
     return answer;
   };
@@ -109,9 +117,13 @@ export function programRunner(s: RunnerSettings, deps: RunnerDeps = {}): Program
     if (busy) return { output: '', applied: 0, error: SANDBOX_BUSY };
     busy = true;
     let applied = 0;
+    const outage: { message: string | null } = { message: null };
     try {
-      const r = await run(programSource(code), { call: bridge(client, () => void applied++), limits });
-      return answerOf(r, applied, log);
+      const r = await run(programSource(code), { call: bridge(client, () => void applied++, outage), limits });
+      const answer = answerOf(r, applied, log);
+      // a program fails as a whole when the tracker did not answer, even if it caught the error: nothing of it is kept for later (I-154)
+      if (outage.message !== null) return { ...answer, error: `the tracker did not answer (${outage.message}). The program stopped as a whole: ${applied} write(s) were applied before it, and nothing was kept for later (the writes of a program are not queued). Read to see what was recorded, then run what is missing again.` };
+      return answer;
     } catch (e) {
       log(`execute: the sandbox could not start: ${e instanceof Error ? e.message : String(e)}`);
       return { output: '', applied, error: SANDBOX_UNAVAILABLE };

@@ -21,6 +21,11 @@ export interface ClientOptions {
   listDefault?: number;
   /** The most rows of a list read, whatever `limit` says (the setting mcp_list_max). Default 100. */
   listMax?: number;
+  /**
+   * Asked before every write is sent: a reason (text) means earlier calls are still waiting somewhere and this one must not go
+   * first, so it is not sent and fails as unreachable with the reason (the MCP server puts it behind them). null: send it.
+   */
+  beforeWrite?: () => Promise<string | null>;
 }
 
 /** The tracker understood the call and said no (BAD_INPUT, NOT_FOUND, REFUSED, TOO_LARGE, BAD_REQUEST): nothing was recorded. */
@@ -36,13 +41,30 @@ export class TrackerRefused extends Error {
   }
 }
 
-/** Nobody answered, or the tracker's database is down. Nothing is kept for later: this client has no outbox. */
+/** The write that did not reach the tracker: what a host that keeps calls for later needs to send it again (I-154). */
+export interface UnsentCall {
+  mutation: string;
+  variables: Record<string, unknown>;
+  /** The clientKey it was sent with (or would have been): the same one when it is sent again, so it is applied once. */
+  clientKey: string;
+  /** The agent name of the call. */
+  by: string;
+  /** True: it was not sent because earlier calls are still waiting (`beforeWrite`), not because nobody answered. */
+  held?: boolean;
+}
+
+/**
+ * Nobody answered, or the tracker's database is down. This client keeps nothing for later; for a write, `call` says what it was,
+ * so the MCP server can put it in the outbox of the data home as the command line does.
+ */
 export class TrackerUnreachable extends Error {
   readonly applied: number;
-  constructor(message: string, applied: number) {
+  call?: UnsentCall;
+  constructor(message: string, applied: number, call?: UnsentCall) {
     super(message);
     this.name = 'TrackerUnreachable';
     this.applied = applied;
+    if (call !== undefined) this.call = call;
   }
 }
 
@@ -126,14 +148,23 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     }
     const doc = mutationDocument(name, variables); // throws for an argument the mutation does not have
     n += 1;
-    const r = await post(doc, { ...variables, caller: { by, clientKey: `${run}/${n}` } });
+    const unsent: UnsentCall = { mutation: name, variables, clientKey: `${run}/${n}`, by };
+    const hold = o.beforeWrite ? await o.beforeWrite() : null;
+    if (hold !== null) throw new TrackerUnreachable(hold, applied, { ...unsent, held: true });
+    let r: { status: number; body: unknown };
+    try {
+      r = await post(doc, { ...variables, caller: { by, clientKey: unsent.clientKey } });
+    } catch (e) {
+      if (e instanceof TrackerUnreachable) e.call = unsent;
+      throw e;
+    }
     const out = classify(r.status, r.body, name);
     if (out.kind === 'ok') {
       applied += 1;
       return out.done;
     }
     if (out.kind === 'refused') throw new TrackerRefused(out.code, out.message, applied);
-    if (out.kind === 'unreachable') throw new TrackerUnreachable(out.why, applied);
+    if (out.kind === 'unreachable') throw new TrackerUnreachable(out.why, applied, unsent);
     throw new TrackerFault(out.message, applied);
   }
 

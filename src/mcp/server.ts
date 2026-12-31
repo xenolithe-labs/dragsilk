@@ -11,7 +11,15 @@ import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../client/agent-op
 import { collect, loadSchema, ROOT } from '../client/generate.ts';
 import { agentNameProblem } from '../client/runtime.ts';
 import { TrackerFault, TrackerRefused, TrackerUnreachable, type Tracker } from '../client/tracker.gen.ts';
+import type { UnsentCall } from '../client/runtime.ts';
 import type { ProgramRunner } from './execute.ts';
+
+/**
+ * The answer of a write that was kept in the outbox instead of recorded (I-154). It starts with the word the command line prints
+ * (QUEUED) and says what it is not: not recorded, not an error, not to be sent again.
+ */
+export const QUEUED = (command: string, pending: number, behind: string | null): string =>
+  `QUEUED, not recorded yet: ${command}. The tracker ${behind === null ? 'did not answer' : `answers, but earlier saved calls could not be sent (${behind}), so this one waits behind them`}; the call is kept in this data home's outbox (${pending} waiting) and is sent, in order, by the next dragsilk command that reaches the tracker, or when the tracker starts. Do not send it again. Read before you rely on it.`;
 
 /** The default cap of one tool answer, in characters (about 2,000 tokens). The setting is `mcp_output_max_chars`. */
 export const DEFAULT_MCP_OUTPUT_MAX_CHARS = 8000;
@@ -90,6 +98,13 @@ export interface McpOptions {
   maxChars?: number;
   /** The sandbox's program runner (src/mcp/execute.ts). Absent or null: no `execute` tool. */
   runner?: ProgramRunner | null;
+  /**
+   * Keeps a write that did not reach the tracker, for later (I-154): the data home's outbox, the same one `dragsilk` uses
+   * (src/cli/tracker.ts keepForLater). Answers how many calls wait now, and why this one waits behind others (null: the
+   * tracker is away). It throws the command line's own refusal when the call may not be kept (another data home's address).
+   * Absent: a write that finds nobody fails and nothing is kept.
+   */
+  queue?: (call: UnsentCall, command: string, why: string | null) => Promise<{ pending: number; behind: string | null }>;
   /** The schema text (default graphql/schema.graphql). */
   sdl?: string;
   version?: string;
@@ -117,11 +132,25 @@ export function createMcpServer(o: McpOptions): McpServer {
 
   const ok = (value: unknown): Answer => ({ content: [{ type: 'text', text: capped(typeof value === 'string' ? value : JSON.stringify(value), max) }] });
   const fail = (text: string): Answer => ({ content: [{ type: 'text', text: capped(text, max) }], isError: true });
+  /** A write the tracker did not get: put in the outbox of the data home, and said plainly. Not a success, and not an error to retry. */
+  const kept = async (e: TrackerUnreachable, op: string, a: Record<string, unknown> | undefined): Promise<Answer> => {
+    const unsent = e.call!;
+    const subject = typeof a?.['id'] === 'string' ? a['id'] : typeof a?.['title'] === 'string' ? a['title'].slice(0, 40) : '';
+    const command = `mcp ${op}${subject ? ` ${subject}` : ''}`;
+    try {
+      // the tracker answers but earlier calls wait (the client says so without sending): this one goes behind them
+      const q = await o.queue!(unsent, command, unsent.held === true ? null : e.message);
+      return ok(QUEUED(command, q.pending, q.behind));
+    } catch (err) {
+      return fail(`the tracker did not answer: ${e.message}. Nothing was recorded and nothing was kept for later (${err instanceof Error ? err.message : String(err)}).`);
+    }
+  };
   const call = async (client: Tracker, name: string, args: Record<string, unknown> | undefined, kind: 'read' | 'write', pick: (v: unknown) => unknown = (v) => v): Promise<Answer> => {
     try {
       return ok(pick(await fns(client)[name]!(args ?? {})));
     } catch (e) {
       if (e instanceof TrackerRefused) return fail(`refused (${e.code}): ${e.message}. Nothing was recorded.`);
+      if (e instanceof TrackerUnreachable && kind === 'write' && e.call !== undefined && o.queue !== undefined) return kept(e, name, args);
       if (e instanceof TrackerUnreachable) return fail(`the tracker did not answer: ${e.message}. ${kind === 'write' ? 'Nothing was recorded or kept for later.' : ''}`.trim());
       if (e instanceof TrackerFault) return fail(`the tracker answered something unexpected: ${e.message}.${kind === 'write' ? ' The write may or may not have been applied: read before you retry.' : ''}`);
       return fail(e instanceof Error ? e.message : String(e)); // an argument the operation does not have, from mutationDocument

@@ -67,8 +67,21 @@ The server has to be running.
   ```
 
   If a server of another data home answers on 4600 it says so and does not use it.
-- **With `DRAGSILK_URL` set,** `dragsilk mcp` does not check. It starts, and every call then fails with an error the agent can read: `the tracker did not answer: the tracker at http://127.0.0.1:4999 did not answer (fetch failed). Nothing was recorded or kept for later.`
-- There is **no outbox** over MCP. When the server is down a write fails and nothing is kept for later. (`dragsilk` on the command line does keep it: see [protocol](protocol.md#when-the-server-is-not-reachable).)
+- **With `DRAGSILK_URL` set,** `dragsilk mcp` does not check. It starts, and a call while nothing answers fails with an error the agent can read (a read always; a write when the call may not be kept, see below): `the tracker did not answer: the tracker at http://127.0.0.1:4999 did not answer (fetch failed). Nothing was recorded and nothing was kept for later (...).`
+
+### A write while the server is down
+
+When the server goes away after `dragsilk mcp` started (it stopped, the database is down, nothing answers within 5 seconds), a **write** is kept in the outbox of the data home, the same one `dragsilk` uses (`outbox/calls.jsonl`, [protocol](protocol.md#when-the-server-is-not-reachable)), and the answer says plainly that it is not recorded yet. It is not an error and it is not a success:
+
+```text
+QUEUED, not recorded yet: mcp setStage login-page. The tracker did not answer; the call is kept in this data home's outbox (1 waiting) and is sent, in order, by the next dragsilk command that reaches the tracker, or when the tracker starts. Do not send it again. Read before you rely on it.
+```
+
+- **Do not send it again.** The call keeps the key it had, so it is applied once however often it is sent. Read (`read`, `context`) before you rely on what a queued write would have done: a queued `addItem` has no `I-` id yet, and a queued `ask` has no `W` number.
+- **The rules are the command line's.** The call is kept with the data home it was made in; a replay into another data folder sets it aside (`OTHER_HOME`, or `NO_HOME` for a line with no data home) and never sends it. With `DRAGSILK_URL` naming an address that is not this data home's own server, nothing is kept and the answer says so. The call keeps the agent name of that call and its session. Any operation of the table that writes may be kept; a call the server then refuses for its content is set aside in `outbox/refused.jsonl` with the reason (`dragsilk outbox` lists it).
+- **Order.** While earlier calls wait in the outbox, a new write is not sent before them: `dragsilk mcp` sends what waits first, and when that is still stuck the new call goes behind it (`QUEUED ... The tracker answers, but earlier saved calls could not be sent (...), so this one waits behind them`).
+- **Reads stay errors.** `read`, `context` and `search`-driven reads fail with `the tracker did not answer`, and nothing is kept.
+- **A program in `execute` fails as a whole** when the tracker does not answer: the answer is an error that says how many writes were applied before it, and nothing is kept, even when the program caught the error. Its writes are not queued; read what was recorded, then run what is missing again.
 - `"mcp_enabled": false` in the [settings](settings.md) turns it off: `dragsilk: the MCP server is switched off (setting mcp_enabled: false)`, exit 1.
 
 ## The tools
@@ -160,7 +173,6 @@ Over MCP an agent can do what the command line lets an agent do, with the same r
 - **Commands that read this computer stay on the command line**: `bug-file` and `recheck` (they read the repository to check a path), `sync`, `tests import`, `run cause`, `export`, `backup`, `restore-graph`, `snapshot`, `outbox`, `verify` (it checks the evidence files on disk) and `info` (it describes the HTTP API; `search` describes the operations of this server).
 - `execute` is off by default (`mcp_execute_enabled`). A program gets the same operations as `read` and `write`, as the same agent; owner-only operations are refused there too.
 - There is no file upload: `dragsilk evidence` and `option-picture` copy a file from the computer's disk, and MCP has no equivalent. The command line copies any plain file (not a link, not under a `.secrets` folder); an agent that reads text it did not write could be led to attach a file it should not, and the page serves the evidence folder. An agent attaches a file with the command line first and links it with `linkEvidence`.
-- There is no outbox: when the server is down, a write fails and nothing is kept for later.
 
 ## Settings
 

@@ -54,6 +54,8 @@ Lists are reads that answer a page of rows (`listWork`, `listQueue`, `listItems`
 
 If several agents share one MCP entry (subagents of one host session), each one gives its own name in `agent` on every `write` and `execute`; without it the write is recorded as the entry's name. A name that starts with `owner` is refused ([MCP](mcp.md#the-agent-name-of-one-call)).
 
+A write that answers `QUEUED, not recorded yet` was kept for later (the server was away): do not send it again, and read before you rely on it, as with `QUEUED` on the command line.
+
 The lead agent's commands have operations of the same name in words: `newWork`, `addItem`, `editItem`, `setItemStatus`, `setItemInitiative`, `linkItem`, `unlinkItem`, `newInitiative`, `editInitiative`, `setWorkOwed`. They are recorded under your agent name and follow the same rules as the command line. An item does not move to another release over MCP, and the owner's work and answers still go through `ask`. What stays on the command line (files, `archive`, `stop-link`, `sync`, ...) is listed in [MCP](mcp.md#what-it-will-not-do).
 
 ## Sessions

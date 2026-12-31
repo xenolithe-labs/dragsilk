@@ -13,8 +13,14 @@ import { agentNameProblem } from '../../src/client/runtime.ts';
 import { tracker } from '../../src/client/tracker.gen.ts';
 import { programRunner } from '../../src/mcp/execute.ts';
 import { sessionFor, withSession } from '../../src/mcp/session.ts';
-import { createMcpServer, type McpOptions } from '../../src/mcp/server.ts';
-import { cleanup, startTestServer, TRACK, type TestServer } from '../helpers.ts';
+import { createMcpServer, QUEUED, type McpOptions } from '../../src/mcp/server.ts';
+import { homeIdOf } from '../../src/env.ts';
+import { Outbox, replay } from '../../src/cli/outbox.ts';
+import { Tracker as Cli } from '../../src/cli/tracker.ts';
+import { parseEnv } from '../../src/env.ts';
+import { loadConfig } from '../../src/config.ts';
+import { join } from 'node:path';
+import { cleanup, lines, startTestServer, track, TRACK, type TestServer } from '../helpers.ts';
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { importEverything } from '../graph/fixture.ts';
 import { must } from '../graph/kit.ts';
@@ -31,6 +37,8 @@ async function connect(o: McpOptions): Promise<Client> {
 }
 
 const json = (r: unknown): any => JSON.parse(text(r)); // eslint-disable-line @typescript-eslint/no-explicit-any -- a test reads whatever shape the answer has
+
+const readRefused = (home: string): unknown[] => lines(join(home, 'outbox', 'refused.jsonl'));
 
 describe('I-151: the list shapes without a server', () => {
   it('a page is cut to the limit, says how many there were, and says whether more are left', () => {
@@ -244,6 +252,7 @@ describe('the MCP server against a real tracker server: parity with the command 
     const r = (await c.callTool({ name: 'write', arguments: { op, args } })) as Text;
     return Object.assign(r, { json: r.isError ? null : json(r) });
   };
+  const rawWrite = async (c: Client, op: string, args: Record<string, unknown> = {}): Promise<Text> => (await c.callTool({ name: 'write', arguments: { op, args } })) as Text;
   const history = async (id: string): Promise<{ by: string; action: string; clientKey: string | null }[]> =>
     ((await read(mcp, 'history', { id, limit: 50 })).json as { by: string; action: string; clientKey: string | null }[]);
 
@@ -440,6 +449,167 @@ describe('the MCP server against a real tracker server: parity with the command 
         expect(((await history('names-work')) as { by: string }[]).slice(0, 2).map((h) => h.by)).toEqual(['stdio-sub', 'host-stdio']);
       } finally {
         await c.close();
+      }
+    });
+  });
+  describe('I-154: the server is down', () => {
+    const down = ((): Promise<Response> => Promise.reject(new TypeError('fetch failed'))) as typeof fetch;
+    const unsent: { call: unknown; command: string; why: string | null }[] = [];
+    const queue: NonNullable<McpOptions['queue']> = async (call, command, why) => {
+      unsent.push({ call, command, why });
+      return { pending: unsent.length, behind: why === null ? 'the tracker refused an earlier call' : null };
+    };
+    const offline = async (extra: Partial<McpOptions> = {}, opts: { held?: string } = {}): Promise<Client> =>
+      connect({ client: tracker({ by: 'agent-7', url: 'http://127.0.0.1:1', run: 'down', fetch: down, ...(opts.held !== undefined ? { beforeWrite: async () => opts.held! } : {}) }), queue, ...extra });
+
+    it('a write that finds nobody is kept, with the key it would have had, and the answer says QUEUED, not recorded yet', async () => {
+      unsent.length = 0;
+      const c = await offline();
+      try {
+        const r = await rawWrite(c, 'addNote', { id: 'names-work', section: 'log', text: 'while down' });
+        expect(r.isError).toBeFalsy();
+        expect(text(r)).toBe(QUEUED('mcp addNote names-work', 1, null));
+        expect(text(r)).toMatch(/^QUEUED, not recorded yet: mcp addNote names-work\. The tracker did not answer;/);
+        expect(text(r)).toContain('Do not send it again');
+        expect(unsent).toEqual([{ call: { mutation: 'addNote', variables: { id: 'names-work', section: 'log', text: 'while down' }, clientKey: 'down/1', by: 'agent-7' }, command: 'mcp addNote names-work', why: expect.stringContaining('did not answer') }]);
+        // a second write is the second key
+        await rawWrite(c, 'addNote', { id: 'names-work', section: 'log', text: 'again' });
+        expect((unsent[1]!.call as { clientKey: string }).clientKey).toBe('down/2');
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('the name of the call is the name kept; a name the rules refuse is refused and nothing is kept', async () => {
+      unsent.length = 0;
+      const c = await offline();
+      try {
+        await c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'x' }, agent: 'sub-9' } });
+        expect((unsent[0]!.call as { by: string }).by).toBe('sub-9');
+        const bad = (await c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: 'x' }, agent: 'owner' } })) as Text;
+        expect(bad.isError).toBe(true);
+        expect(unsent).toHaveLength(1);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('a read while the server is down stays an error, and keeps nothing', async () => {
+      unsent.length = 0;
+      const c = await offline();
+      try {
+        const r = (await c.callTool({ name: 'read', arguments: { op: 'listWork', args: {} } })) as Text;
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(/^the tracker did not answer: .*did not answer \(fetch failed\)\.$/);
+        expect(text(await c.callTool({ name: 'context', arguments: { id: 'names-work' } }))).toMatch(/did not answer/);
+        expect(unsent).toEqual([]);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('when the outbox cannot take the call, the answer says nothing was kept (it is not QUEUED)', async () => {
+      const c = await offline({ queue: async () => { throw new Error('nothing answers at DRAGSILK_URL and it is not this data home\'s own server'); } });
+      try {
+        const r = await rawWrite(c, 'addNote', { id: 'names-work', section: 'log', text: 'x' });
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(/^the tracker did not answer: .*Nothing was recorded and nothing was kept for later \(nothing answers at DRAGSILK_URL/);
+        expect(text(r)).not.toContain('QUEUED');
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('a call that is held back because earlier calls wait is not sent, and goes behind them', async () => {
+      unsent.length = 0;
+      let sentHere = 0;
+      const counting = ((...a: Parameters<typeof fetch>) => { sentHere += 1; return fetch(...a); }) as typeof fetch;
+      const c = await connect({ client: tracker({ by: 'agent-7', url: S.url, run: 'held', fetch: counting, beforeWrite: async () => 'the tracker refused an earlier call' }), queue });
+      try {
+        const r = await rawWrite(c, 'addNote', { id: 'names-work', section: 'log', text: 'held' });
+        expect(unsent[0]!.why).toBeNull();
+        expect(text(r)).toBe(QUEUED('mcp addNote names-work', 1, 'the tracker refused an earlier call'));
+        expect(text(r)).toMatch(/^QUEUED, not recorded yet: mcp addNote names-work\. The tracker answers, but earlier saved calls could not be sent \(the tracker refused an earlier call\), so this one waits behind them;/);
+        expect(sentHere).toBe(0);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('a program fails as a whole when the tracker does not answer, even if it caught the error, and keeps nothing', async () => {
+      unsent.length = 0;
+      const c = await offline({ runner: programRunner({ mcp_execute_enabled: true }) });
+      try {
+        const r = (await c.callTool({ name: 'execute', arguments: { code: "let seen = 'none'; try { await tracker.addNote({ id: 'names-work', section: 'log', text: 'x' }); } catch (e) { seen = e.message; } await tracker.addNote({ id: 'names-work', section: 'log', text: 'y' }); return seen;" } })) as Text;
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(/error: the tracker did not answer \(.*\)\. The program stopped as a whole: 0 write\(s\) were applied before it, and nothing was kept for later/);
+        expect(unsent).toEqual([]);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('a kept line carries the data home, the agent, the session and the key, and goes into the outbox the command line reads', async () => {
+      const home = S.home;
+      const env = parseEnv({ DRAGSILK_HOME: home, DRAGSILK_URL: 'http://127.0.0.1:45991', DRAGSILK_PORT: '45991', DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data });
+      const cli = new Cli(env, loadConfig(env.configPath));
+      const before = new Outbox(join(home, 'outbox')).count();
+      const kept = await cli.keepForLater({ command: 'mcp addNote x', mutation: 'addNote', variables: { id: 'x', section: 'log', text: 't' }, by: 'sub-1', clientKey: 'mcp-1/1', session: 's.sub-1' }, 'nothing is listening');
+      expect(kept).toEqual({ pending: before + 1, behind: null });
+      const mine = (lines(join(home, 'outbox', 'calls.jsonl')) as { clientKey: string }[]).find((l) => l.clientKey === 'mcp-1/1');
+      expect(mine).toMatchObject({ v: 1, command: 'mcp addNote x', mutation: 'addNote', by: 'sub-1', session: 's.sub-1', home: homeIdOf(home), variables: { id: 'x', section: 'log', text: 't' } });
+      // replayed into another data folder it is set aside, never sent (OTHER_HOME), and a line with no data folder too (NO_HOME)
+      const box = new Outbox(join(home, 'outbox'));
+      const sentTo: string[] = [];
+      const r = await replay(box, { send: async (m) => { sentTo.push(m); return { kind: 'unreachable', why: 'x' }; }, agentOf: async () => null }, { home: 'another-data-home-id' });
+      expect(sentTo).toEqual([]);
+      expect(r.refused.map((x) => x.command)).toContain('mcp addNote x');
+      expect(readRefused(home)).toContainEqual(expect.objectContaining({ clientKey: 'mcp-1/1', code: 'OTHER_HOME' }));
+    });
+  });
+
+  describe('I-154: one test through a real `dragsilk mcp` process', () => {
+    it('the server stops: the write is QUEUED in the data home\'s outbox, a read is an error; the server returns: the queued calls are sent in order before the next write', async () => {
+      const own = await startTestServer();
+      const port = Number(/:(\d+)$/.exec(own.url)![1]);
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'host-q', '--session', 'q-s1'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: own.url, DRAGSILK_PORT: String(port), DRAGSILK_CONFIG: own.config, DRAGSILK_DATA: own.data, DRAGSILK_HOME: own.home, DRAGSILK_NO_GIT: '1' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      let again: TestServer | null = null;
+      try {
+        const note = (t: string, agent?: string) => c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: t }, ...(agent ? { agent } : {}) } }) as Promise<Text>;
+        expect((await note('q: before')).isError).toBeFalsy();
+        await own.close();
+        const queued = await note('q: while down');
+        expect(queued.isError).toBeFalsy();
+        expect(text(queued)).toMatch(/^QUEUED, not recorded yet: mcp addNote names-work\. The tracker did not answer; the call is kept in this data home's outbox \(1 waiting\)/);
+        const sub = await note('q: while down, a subagent', 'q-sub');
+        expect(text(sub)).toMatch(/\(2 waiting\)/);
+        expect(text(await note('x', 'owner'))).toMatch(/^agent: an agent name must not start with "owner"/);
+        const rd = (await c.callTool({ name: 'read', arguments: { op: 'listWork' } })) as Text;
+        expect(rd.isError).toBe(true);
+        expect(text(rd)).toMatch(/^the tracker did not answer/);
+        // the same outbox the command line reads: dragsilk outbox lists both
+        const listed = await track(own, 'outbox');
+        expect(listed.out).toContain('mcp addNote names-work');
+        expect((lines(join(own.home, 'outbox', 'calls.jsonl')) as { by: string; session: string; home: string }[]).map((l) => [l.by, l.session, l.home])).toEqual([
+          ['host-q', 'q-s1', homeIdOf(own.home)],
+          ['q-sub', 'q-s1.q-sub', homeIdOf(own.home)],
+        ]);
+        // the server is back, same data folder and port: the next write sends the two, in order, then itself
+        again = await startTestServer({ port, home: own.home, data: own.data });
+        expect((await note('q: after')).isError).toBeFalsy();
+        expect(lines(join(own.home, 'outbox', 'calls.jsonl'))).toEqual([]);
+        const h = await tracker({ by: 'reader', url: again.url, run: 'q-reader' }).query<{ history: { by: string; summary: string }[] }>('query($id: ID!) { history(id: $id, limit: 6) { by summary } }', { id: 'names-work' });
+        expect(h.history.slice(0, 3).map((x) => x.by)).toEqual(['host-q', 'q-sub', 'host-q']); // newest first: the write itself, then the two kept ones in the order they were kept
+      } finally {
+        await c.close();
+        await again?.close();
       }
     });
   });
