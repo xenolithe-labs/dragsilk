@@ -723,9 +723,23 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect((await feedPage(mcp)).total).toBe(1);
     });
 
-    it('a program reads the feed and acknowledges what it read', async () => {
-      const r = text(await exec.callTool({ name: 'execute', arguments: { code: 'const f = await tracker.feed(); await tracker.acknowledge({ ownerNs: f.rows.map((x) => x.n) }); const g = await tracker.feed(); return [f.total, g.total];' } }));
-      expect(r).toBe('returned: [1,0]\n[1 write(s) applied]');
+    it('a program cannot acknowledge: it is refused with a clear message, and nothing is sent (an acknowledged change can no longer be undone)', async () => {
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, for the program' });
+      const before = (await feedPage(mcp)).total;
+      expect(before).toBeGreaterThan(0);
+      const r = await exec.callTool({ name: 'execute', arguments: { code: 'const f = await tracker.feed(); await tracker.acknowledge({ ownerNs: f.rows.map((x) => x.n) }); return 1;' } });
+      expect((r as Text).isError).toBe(true);
+      expect(text(r)).toMatch(/acknowledge is not offered to programs \(an acknowledged change can no longer be undone by the owner/);
+      expect((await feedPage(mcp)).total).toBe(before);
+      expect((await write(mcp, 'acknowledge', { ownerNs: (await feedPage(mcp)).rows.map((x) => x.n) })).json.message).toMatch(/^acknowledged/);
+    });
+
+    it('a long list is refused before it is sent (the client), and by the server when a client sends it anyway', async () => {
+      const nums = Array.from({ length: 3 }, (_, i) => i + 1);
+      const r = await write(mcp, 'acknowledge', { ownerNs: nums }); // feedMax is 2 here: the client says no
+      expect(text(r)).toMatch(/^refused \(REFUSED\): acknowledge: at most 2 changes in one call \(the setting mcp_feed_max\)/);
+      const wide = tracker({ by: 'agent-9', url: S.url, run: 'wide', feedMax: 200 }); // a client that is willing to send 21 numbers: the server refuses
+      await expect(wide.acknowledge({ ownerNs: Array.from({ length: 21 }, (_, i) => i + 1) })).rejects.toThrow(/at most 20 changes in one call/);
     });
 
     it('wait stays on the command line: a blocking call has no place in a tool call', async () => {

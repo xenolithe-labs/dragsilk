@@ -148,6 +148,11 @@ export function bind(o: ClientOptions): Record<string, unknown> {
     for (const [k, why] of Object.entries(DENIED_ARGS[name] ?? {})) {
       if (Object.hasOwn(variables, k)) throw new TrackerRefused('REFUSED', `${name}: the argument ${k} is not offered to agents (${why})`, applied);
     }
+    // one acknowledgement is at most one page of the feed (the server refuses a longer list as well): the numbers are sequential and can be guessed
+    const feedCap = o.feedMax ?? DEFAULT_FEED_MAX;
+    if (name === 'acknowledge' && Array.isArray(variables['ownerNs']) && variables['ownerNs'].length > feedCap) {
+      throw new TrackerRefused('REFUSED', `acknowledge: at most ${feedCap} changes in one call (the setting mcp_feed_max): the numbers you read in one page of feed. Read the next page, then acknowledge those.`, applied);
+    }
     const doc = mutationDocument(name, variables); // throws for an argument the mutation does not have
     n += 1;
     const unsent: UnsentCall = { mutation: name, variables, clientKey: `${run}/${n}`, by };

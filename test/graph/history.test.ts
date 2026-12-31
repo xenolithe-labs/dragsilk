@@ -118,6 +118,15 @@ describe('the feed: ownerChanges, acknowledge, history, link, health', () => {
     expect(((await g.gql('{ ownerChanges(all: true) { ownerN pickedUpBy pickedUpNote } }')).data!['ownerChanges'] as { ownerN: number; pickedUpBy: string; pickedUpNote: string }[])[0]).toEqual({ ownerN: 1, pickedUpBy: 'orchestrator', pickedUpNote: 'seen' });
   });
 
+  it('one acknowledgement is at most one page of the feed (mcp_feed_max, default 20): a long list of guessed numbers is refused and nothing is picked up', async () => {
+    await must(g, 'addItem', { title: 'One', release: '0.8.0' });
+    const code = await refused(g, 'acknowledge', { ownerNs: Array.from({ length: 21 }, (_, i) => i + 1) }, /^acknowledge at most 20 changes in one call \(the setting mcp_feed_max\)/, 'orchestrator');
+    expect(code).toBe('REFUSED');
+    expect(((await g.gql('{ ownerChanges { ownerN } }')).data!['ownerChanges'] as unknown[]).length).toBeGreaterThan(0);
+    // twenty is within the cap: it gets past it, and only then meets the numbers that do not exist
+    await refused(g, 'acknowledge', { ownerNs: Array.from({ length: 20 }, (_, i) => i + 1) }, 'no change numbered "2"', 'orchestrator');
+  });
+
   it('history of one record is every change that touched it, newest first, also by its release or work slug', async () => {
     await must(g, 'addItem', { title: 'One', release: '0.8.0' });
     await must(g, 'editItem', { id: 'I-001', status: 'in-progress' });

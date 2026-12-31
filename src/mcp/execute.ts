@@ -44,6 +44,14 @@ export function programSource(code: string): string {
   return `const tracker = Object.freeze({ ${fns} }); return await (async () => {${code}\n})();`;
 }
 
+/**
+ * Writes of the agent table that a program does not get, with the reason. A program loops and can guess numbers: the owner's
+ * undo is lost for good once a change is acknowledged, so acknowledging stays a call of an agent that read the feed (the write tool).
+ */
+export const NOT_IN_PROGRAMS: Readonly<Record<string, string>> = {
+  acknowledge: 'an acknowledged change can no longer be undone by the owner, so a program does not acknowledge: read the feed, then call write acknowledge with the numbers you read',
+};
+
 const refused = (message: string, code: string): Error => Object.assign(new Error(message), { code });
 
 /** Why `op` is not run for a program. */
@@ -60,6 +68,7 @@ function refusalOf(op: string): Error {
 export function bridge(client: Tracker, onWrite: () => void, outage?: { message: string | null }): SandboxCall {
   const fns = client as unknown as Record<string, (a: Record<string, unknown>) => Promise<unknown>>; // the generated functions, by name (bind() makes one per table entry)
   return async (op, args) => {
+    if (Object.hasOwn(NOT_IN_PROGRAMS, op)) throw refused(`${op} is not offered to programs (${NOT_IN_PROGRAMS[op]}). Nothing was sent.`, 'REFUSED');
     if (!OFFERED.has(op)) throw refusalOf(op);
     if (args !== null && (typeof args !== 'object' || Array.isArray(args))) throw refused(`${op}: the arguments must be one object`, 'BAD_INPUT');
     // the tracker did not answer once: nothing more of this program is sent (the program ends as a whole, see programRunner)

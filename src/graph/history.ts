@@ -3,6 +3,7 @@
 import { join } from 'node:path';
 import { Outbox } from '../cli/outbox.ts';
 import { isMounted } from '../ops/mount.ts';
+import { DEFAULT_FEED_MAX } from '../client/shapes.ts';
 import { agentOnly, mutate, ownerOnly, read, type App, type Caller, type Done, type Skipped, type Outcome } from './core.ts';
 import { bad, notFound, refuse } from './errors.ts';
 import { resolve } from './ids.ts';
@@ -230,6 +231,9 @@ export function acknowledge(app: App, a: { ownerNs?: number[] | null; all?: bool
       ns = (await tx.all(`MATCH (c:Change {kind: 'owner'}) WHERE c.pickedUpAt IS NULL RETURN c.ownerN AS n ORDER BY c.ownerN`)).map((r) => Number(r['n']));
     } else {
       if (!a.ownerNs || a.ownerNs.length === 0) return bad('give change numbers or all');
+      // the numbers are sequential and can be guessed: one call acknowledges at most one page of the feed (the setting mcp_feed_max)
+      const cap = app.config.mcp_feed_max ?? DEFAULT_FEED_MAX;
+      if (a.ownerNs.length > cap) return refuse(`acknowledge at most ${cap} changes in one call (the setting mcp_feed_max): the numbers you read in one page of feed. Read the next page, then acknowledge those.`);
       ns = a.ownerNs;
       for (const n of ns) {
         const hit = await tx.one(`MATCH (c:Change {kind: 'owner', ownerN: toInteger($n)}) RETURN 1 AS x`, { n });
