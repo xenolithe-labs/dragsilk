@@ -16,7 +16,7 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60 # the suite takes about 30 minutes on a hosted runner
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,10 +33,6 @@ jobs:
         run: scripts/ci-steps.sh typecheck
       - name: build
         run: scripts/ci-steps.sh build
-      # The suite starts its own throwaway Neo4j (neo4j:5-community, random password, data on tmpfs) through the runner's
-      # docker (test/global-setup.ts), so there is no service container and no secret.
-      - name: test
-        run: scripts/ci-steps.sh test
       - name: neutral check
         run: scripts/ci-steps.sh neutral
       - name: licence check
@@ -45,3 +41,8 @@ jobs:
         run: scripts/ci-steps.sh secrets
       - name: dependency audit (warns)
         run: scripts/ci-steps.sh audit
+      # Last, because it is the long step: the quick checks above answer in the first minute.
+      # The suite starts its own throwaway Neo4j (neo4j:5-community, random password, data on tmpfs) through the runner's
+      # docker (test/global-setup.ts), so there is no service container and no secret.
+      - name: test
+        run: scripts/ci-steps.sh test
