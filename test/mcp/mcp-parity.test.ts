@@ -23,11 +23,47 @@ import { parseEnv } from '../../src/env.ts';
 import { loadConfig } from '../../src/config.ts';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect as netConnect, createServer as netCreateServer, type AddressInfo, type Socket } from 'node:net';
 import { cleanup, lines, startTestServer, TEST_PORTS, track, TRACK, type TestServer } from '../helpers.ts';
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { importEverything } from '../graph/fixture.ts';
 import { must } from '../graph/kit.ts';
+
+/**
+ * Holds a port that nothing answers on (it accepts and drops every connection). The restart test stops its server and starts it again on
+ * the same port, because the MCP process was told one address: this takes the port the moment the server lets go and gives it back the
+ * moment the server is started again, so that no other worker's server can take it in between; the two steps are retried a few times.
+ */
+async function holdPort(port: number): Promise<{ release: () => Promise<void> }> {
+  const sockets = new Set<Socket>();
+  const srv = netCreateServer((c) => {
+    sockets.add(c);
+    c.on('close', () => sockets.delete(c));
+    c.on('error', () => undefined);
+    c.destroy();
+  });
+  for (let i = 0; ; i++) {
+    try {
+      await new Promise<void>((ok, fail) => {
+        srv.once('error', fail);
+        srv.listen(port, '127.0.0.1', () => {
+          srv.off('error', fail);
+          ok();
+        });
+      });
+      break;
+    } catch (e) {
+      if (i >= 20) throw e;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  return {
+    release: async () => {
+      for (const c of sockets) c.destroy();
+      await new Promise<void>((r) => srv.close(() => r()));
+    },
+  };
+}
 
 type Text = { content: { type: string; text?: string }[]; isError?: boolean };
 const text = (r: unknown): string => ((r as Text).content ?? []).map((c) => c.text ?? '').join('');
@@ -241,6 +277,7 @@ describe('the MCP server against a real tracker server: parity with the command 
     it('doctor answers the lists that have lines, each bounded by lines', async () => {
       const r = await read(mcp, 'doctor', { lines: 1 });
       expect(r.isError).toBeFalsy();
+      expect(r.json.rows.length, 'the fixture has doctor lines, so the loop below checks something').toBeGreaterThan(0);
       for (const l of r.json.rows) {
         expect(l.count).toBeGreaterThan(0);
         expect(l.lines.length).toBeLessThanOrEqual(1);
@@ -633,7 +670,7 @@ describe('the MCP server against a real tracker server: parity with the command 
         return true;
       }) as typeof process.stderr.write);
       try {
-        const env = parseEnv({ DRAGSILK_HOME: own.home, DRAGSILK_URL: 'http://127.0.0.1:45993', DRAGSILK_PORT: '45993', DRAGSILK_CONFIG: own.config, DRAGSILK_DATA: own.data });
+        const env = parseEnv({ DRAGSILK_HOME: own.home, DRAGSILK_URL: `http://127.0.0.1:${TEST_PORTS.down}`, DRAGSILK_PORT: String(TEST_PORTS.down), DRAGSILK_CONFIG: own.config, DRAGSILK_DATA: own.data });
         const cli = new Cli(env, loadConfig(env.configPath));
         await cli.keepForLater({ command: `mcp setStage \u001b]0;pwned\u0007\u001b[2J${'y'.repeat(300)}`, mutation: 'setStage', variables: { id: 'x', stage: 'build' }, by: 'plain-agent', clientKey: 'esc/1' }, 'nothing is listening');
         const stored = (lines(join(own.home, 'outbox', 'calls.jsonl')) as { command: string }[]).find((l) => l.command.startsWith('mcp setStage'))!;
@@ -723,7 +760,7 @@ describe('the MCP server against a real tracker server: parity with the command 
 
     it('a kept line carries the data home, the agent, the session and the key, and goes into the outbox the command line reads', async () => {
       const home = S.home;
-      const env = parseEnv({ DRAGSILK_HOME: home, DRAGSILK_URL: 'http://127.0.0.1:45991', DRAGSILK_PORT: '45991', DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data });
+      const env = parseEnv({ DRAGSILK_HOME: home, DRAGSILK_URL: `http://127.0.0.1:${TEST_PORTS.down}`, DRAGSILK_PORT: String(TEST_PORTS.down), DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data });
       const cli = new Cli(env, loadConfig(env.configPath));
       const before = new Outbox(join(home, 'outbox')).count();
       const kept = await cli.keepForLater({ command: 'mcp addNote x', mutation: 'addNote', variables: { id: 'x', section: 'log', text: 't' }, by: 'sub-1', clientKey: 'mcp-1/1', session: 's.sub-1' }, 'nothing is listening');
@@ -742,7 +779,7 @@ describe('the MCP server against a real tracker server: parity with the command 
 
   describe('I-154: the server comes back (fix)', () => {
     it('after an outage the next write finds the server again, also with no DRAGSILK_URL: the base is the one the MCP serves, never a port scan cached as "nothing"', async () => {
-      const away = 45992;
+      const away = TEST_PORTS.down;
       const env = parseEnv({ DRAGSILK_HOME: S.home, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_PORT: String(away) }); // no DRAGSILK_URL
       expect(env.url).toBeNull();
       const cli = new Cli(env, loadConfig(env.configPath));
@@ -764,6 +801,7 @@ describe('the MCP server against a real tracker server: parity with the command 
     it('the server stops: the write is QUEUED in the data home\'s outbox, a read is an error; the server returns: the queued calls are sent in order before the next write', async () => {
       const own = await startTestServer();
       const port = Number(/:(\d+)$/.exec(own.url)![1]);
+      let held: { release: () => Promise<void> } | null = null;
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [TRACK, 'mcp', '--agent', 'host-q', '--session', 'q-s1'],
@@ -771,12 +809,15 @@ describe('the MCP server against a real tracker server: parity with the command 
         stderr: 'pipe',
       });
       const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
-      await c.connect(transport);
+      let errs = '';
+      transport.stderr?.on('data', (d: Buffer) => { errs += String(d); });
+      await c.connect(transport).catch((e) => { throw new Error(`${String(e)} ${errs}`); });
       let again: TestServer | null = null;
       try {
         const note = (t: string, agent?: string) => c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'names-work', section: 'log', text: t }, ...(agent ? { agent } : {}) } }) as Promise<Text>;
         expect((await note('q: before')).isError).toBeFalsy();
         await own.close();
+        held = await holdPort(port); // the port is not given to another worker while the server is away
         const queued = await note('q: while down');
         expect(queued.isError).toBeFalsy();
         expect(text(queued)).toMatch(/^QUEUED, not recorded yet: mcp addNote names-work\. The tracker did not answer; the call is kept in this data home's outbox \(1 waiting\)/);
@@ -794,7 +835,16 @@ describe('the MCP server against a real tracker server: parity with the command 
           ['q-sub', 'q-s1.q-sub', homeIdOf(own.home)],
         ]);
         // the server is back, same data folder and port: the next write sends the two, in order, then itself
-        again = await startTestServer({ port, home: own.home, data: own.data });
+        await held.release();
+        held = null;
+        for (let i = 0; again === null; i++) {
+          try {
+            again = await startTestServer({ port, home: own.home, data: own.data });
+          } catch (e) {
+            if (i >= 20) throw e;
+            await new Promise((r) => setTimeout(r, 25));
+          }
+        }
         expect((await note('q: after')).isError).toBeFalsy();
         expect(lines(join(own.home, 'outbox', 'calls.jsonl'))).toEqual([]);
         const h = await tracker({ by: 'reader', url: again.url, run: 'q-reader' }).query<{ history: { by: string; summary: string }[] }>('query($id: ID!) { history(id: $id, limit: 6) { by summary } }', { id: 'names-work' });
@@ -802,6 +852,7 @@ describe('the MCP server against a real tracker server: parity with the command 
       } finally {
         await c.close();
         await again?.close();
+        await held?.release();
       }
     });
   });
