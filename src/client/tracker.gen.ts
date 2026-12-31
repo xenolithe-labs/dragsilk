@@ -60,7 +60,7 @@ export interface Tracker {
   removeDependency(a: { id: string; on: string }): Promise<Done>;
   /** Extend the lease of a work item you hold. */
   renewLease(a: { id: string; minutes?: number }): Promise<Done>;
-  /** Acknowledge owner changes you read in feed, by their numbers (ownerNs, at most one page). The owner can no longer undo them. All is not offered; a program (execute) cannot call it. */
+  /** Acknowledge owner changes you read in feed, by their numbers (ownerNs, one page at most). The owner can no longer undo them. Not in execute. */
   acknowledge(a?: { ownerNs?: number[]; all?: boolean; note?: string }): Promise<Done>;
   /** Record the D-number of a decision (D672). Any agent may; a decision that has a D-number keeps it (refused for an agent; the owner may change it). Not in execute. */
   logDecision(a: { id: string; d: string }): Promise<Done>;

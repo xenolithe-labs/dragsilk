@@ -861,12 +861,20 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect((await write(mcp, 'acknowledge', { ownerNs: (await feedPage(mcp)).rows.map((x) => x.n) })).json.message).toMatch(/^acknowledged/);
     });
 
-    it('a long list is refused before it is sent (the client), and by the server when a client sends it anyway', async () => {
-      const nums = Array.from({ length: 3 }, (_, i) => i + 1);
-      const r = await write(mcp, 'acknowledge', { ownerNs: nums }); // feedMax is 2 here: the client says no
+    it('a long list is refused by the client before it is sent (the cap is the MCP client\'s); nothing is picked up', async () => {
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, for the cap' });
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, for the cap, again' });
+      await must(g, 'editItem', { id: 'I-002', title: 'Idea, for the cap, third' });
+      const before = (await feedPage(mcp, { limit: 1 })).total;
+      expect(before).toBeGreaterThanOrEqual(3);
+      const ns = (await g.cypher(`MATCH (c:Change {kind: 'owner'}) WHERE c.pickedUpAt IS NULL RETURN c.ownerN AS n ORDER BY c.ownerN`)).map((r) => Number(r['n']));
+      expect(ns.length).toBe(before);
+      const r = await write(mcp, 'acknowledge', { ownerNs: ns }); // feedMax is 2 here: the client says no
       expect(text(r)).toMatch(/^refused \(REFUSED\): acknowledge: at most 2 changes in one call \(the setting mcp_feed_max\)/);
-      const wide = tracker({ by: 'agent-9', url: S.url, run: 'wide', feedMax: 200 }); // a client that is willing to send 21 numbers: the server refuses
-      await expect(wide.acknowledge({ ownerNs: Array.from({ length: 21 }, (_, i) => i + 1) })).rejects.toThrow(/at most 20 changes in one call/);
+      expect((await feedPage(mcp, { limit: 1 })).total).toBe(before); // the real check: still all waiting
+      // the server itself takes any list (as `dragsilk ack` does); a client that talks to it directly is not held to the cap
+      const wide = tracker({ by: 'agent-9', url: S.url, run: 'wide', feedMax: 200 });
+      expect((await wide.acknowledge({ ownerNs: ns })).message).toBe(`acknowledged ${ns.length} changes`);
     });
 
     it('wait stays on the command line: a blocking call has no place in a tool call', async () => {

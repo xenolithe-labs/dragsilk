@@ -28,7 +28,7 @@ export const AGENT_MUTATIONS = {
   addDependency: 'Work `id` depends on work `on` (no cycles).',
   removeDependency: 'Take a dependency between two work items away.',
   renewLease: 'Extend the lease of a work item you hold.',
-  acknowledge: 'Acknowledge owner changes you read in feed, by their numbers (ownerNs, at most one page). The owner can no longer undo them. All is not offered; a program (execute) cannot call it.',
+  acknowledge: 'Acknowledge owner changes you read in feed, by their numbers (ownerNs, one page at most). The owner can no longer undo them. Not in execute.',
   logDecision: 'Record the D-number of a decision (D672). Any agent may; a decision that has a D-number keeps it (refused for an agent; the owner may change it). Not in execute.',
   editDecision: 'Change a decision: title, options (the whole list), context. It never moves the recommendation (recommendDecision does), and the text of the recommended option is not changed. A changed title or option text leaves a comment the owner sees. Not reopen.',
   recommendDecision: 'Change the recommended option of an open decision, with the reason; the owner gets a comment.',
