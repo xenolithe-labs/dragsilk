@@ -49,6 +49,7 @@ export function programSource(code: string): string {
  * undo is lost for good once a change is acknowledged, so acknowledging stays a call of an agent that read the feed (the write tool).
  */
 export const NOT_IN_PROGRAMS: Readonly<Record<string, string>> = {
+  logDecision: 'a D-number has no undo and a loop could label every open decision with a wrong one: call write logDecision for one decision',
   acknowledge: 'an acknowledged change can no longer be undone by the owner, so a program does not acknowledge: read the feed, then call write acknowledge with the numbers you read',
 };
 

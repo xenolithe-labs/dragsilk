@@ -948,6 +948,14 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(thread).toEqual([{ by: 'agent-7', text: expect.stringMatching(/^agent-7 changed the words of W\d+: option b was "Drop it", now "Drop it, for good"\./) }]);
     });
 
+    it('a program cannot log a D-number (no undo): refused, nothing sent; one write call can', async () => {
+      const a = await write(mcp, 'ask', { title: 'Labelled by a program?', options: [{ key: 'a', text: 'Yes' }, { key: 'b', text: 'No' }], recommendation: 'a', summary: 'A question a program tries to label.' });
+      const p = text(await exec.callTool({ name: 'execute', arguments: { code: `try { await tracker.logDecision({ id: '${a.json.id}', d: 'D1' }); return 'applied'; } catch (e) { return [e.code, e.message]; }` } }));
+      expect(p).toContain('"REFUSED","logDecision is not offered to programs (a D-number has no undo');
+      expect((await decision(mcp, a.json.id)).json.d).toBeNull();
+      expect((await write(mcp, 'logDecision', { id: a.json.id, d: 'D9' })).isError).toBeFalsy();
+    });
+
     it('an agent does not answer: not as the agent, not by a note, not through a program; reopening an answer is not offered either', async () => {
       const r = await write(mcp, 'answerDecision', { id: w, answer: 'a', note: 'owner, by comment' });
       expect(r.isError).toBe(true);
@@ -965,7 +973,7 @@ describe('the MCP server against a real tracker server: parity with the command 
       await must(g, 'answerDecision', { id: w, answer: 'b', note: 'graph' }, 'owner');
       const d = (await decision(mcp, w)).json;
       expect(d).toMatchObject({ status: 'answered', answer: 'b', answerNote: 'graph', d: 'D4242' });
-      expect(text(await write(mcp, 'logDecision', { id: w, d: 'D4243' }))).toBe(`refused (REFUSED): ${w} is already logged as D4242: an existing D-number is not overwritten. Nothing was recorded.`);
+      expect(text(await write(mcp, 'logDecision', { id: w, d: 'D4243' }))).toBe(`refused (REFUSED): ${w} is already logged as D4242: an existing D-number is not overwritten (only the owner changes it). Nothing was recorded.`);
       const late = await write(mcp, 'recommendDecision', { id: w, option: 'a', why: 'too late' });
       expect(text(late)).toMatch(/^refused \(REFUSED\): .*already answered/);
       expect((await write(mcp, 'editDecision', { id: w, title: 'x' })).isError).toBe(true); // answered: the resolver refuses an edit without reopen

@@ -316,8 +316,8 @@ export function logDecision(app: App, a: { id: string; d: string; caller: Caller
     if (!D_RE.test(d)) return bad(`"${d.slice(0, 20)}" is not a D-number (D672)`);
     const cur = await tx.one(`MATCH (x:Decision {id: $id}) RETURN x.d AS d`, { id: dec.id });
     if (cur?.['d'] === d) return { skipped: true, id: dec.id, message: `${dec.id} is already logged as ${d}` };
-    // the D-number links a decision to the owner's decision log: a number that is set is not overwritten, by anyone
-    if (typeof cur?.['d'] === 'string' && cur['d'] !== '') return refuse(`${dec.id} is already logged as ${cur['d']}: an existing D-number is not overwritten`);
+    // the D-number links a decision to the owner's decision log: an agent does not overwrite one that is set (it has no undo); the owner may
+    if (!ctx.isOwner && typeof cur?.['d'] === 'string' && cur['d'] !== '') return refuse(`${dec.id} is already logged as ${cur['d']}: an existing D-number is not overwritten (only the owner changes it)`);
     await tx.exec(`MATCH (x:Decision {id: $id}) SET x.d = $d`, { id: dec.id, d });
     return { action: 'decision.log', summary: `${dec.id} logged as ${d}`, from: cur?.['d'] ?? null, to: d, touched: [dec.uid] };
   });
