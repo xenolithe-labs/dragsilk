@@ -648,8 +648,18 @@ describe('C5-2: --moved-from from a folder on a drive that is not connected is r
     expect(g.err).not.toMatch(/is not reachable now/);
     const { folderState } = await import('../src/home-id.ts');
     const { lstatSync, readdirSync } = await import('node:fs');
-    const link = readdirSync('/Volumes').find((n) => { try { return lstatSync(join('/Volumes', n)).isSymbolicLink(); } catch { return false; } });
+    // (a computer without /Volumes, such as Linux, has no link to look at)
+    const link = !existsSync('/Volumes') ? undefined : readdirSync('/Volumes').find((n) => { try { return lstatSync(join('/Volumes', n)).isSymbolicLink(); } catch { return false; } });
     if (link) expect(folderState(join('/Volumes', link, 'dragsilk-c5-2-nothing-here'))).toBe('gone');
+  });
+});
+
+describe('C5-2 (Linux): a folder under a top-level folder that does not exist', () => {
+  it('realish keeps the first letter of the missing folder (it is how /Volumes/<drive> is read on a computer without /Volumes)', async () => {
+    const { realish } = await import('../src/env.ts');
+    expect(realish('/dragsilk-no-such-top-folder/a/b')).toBe('/dragsilk-no-such-top-folder/a/b');
+    const { folderState } = await import('../src/home-id.ts');
+    expect(folderState(realish('/' + 'Volumes/dragsilk-c5-no-such-drive/home'))).toBe('unreachable');
   });
 });
 

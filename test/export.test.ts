@@ -336,7 +336,8 @@ describe('backup', () => {
     expect(isMounted(join(tmp(), 'backup'))).toBe(true);
     expect(isMounted('/nonexistent-root/deeper/backup')).toBe(false);
     // /Volumes/<boot disk name> is a link to /: the same device, so not a separate drive
-    const boot = readdirSync('/Volumes').find((n) => statSync(join('/Volumes', n)).dev === statSync('/').dev);
+    // (a computer without /Volumes, such as Linux, has none to look at)
+    const boot = existsSync('/Volumes') ? readdirSync('/Volumes').find((n) => statSync(join('/Volumes', n)).dev === statSync('/').dev) : undefined;
     if (boot) expect(isMounted(join('/Volumes', boot, 'x'))).toBe(false);
   });
 

@@ -15,7 +15,7 @@
 // This file imports nothing of the tracker (src/env.ts and src/db/record.ts both use it).
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 /** The real path of a folder that may not exist yet: the nearest existing parent's real path plus the rest. */
 export function realish(p: string): string {
@@ -27,7 +27,7 @@ export function realish(p: string): string {
     } catch {
       const up = dirname(cur);
       if (up === cur) return resolve(p);
-      rest.push(cur.slice(up.length + 1));
+      rest.push(basename(cur)); // not cur.slice(up.length + 1): for a top-level folder `up` is '/' and that cut off the folder's first letter
       cur = up;
     }
   }

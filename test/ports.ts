@@ -17,8 +17,9 @@ import { join } from 'node:path';
 export const RANGE_FIRST = 4601;
 export const RANGE_LAST = 4610;
 
-/** A port the system gives away right now (bind to 0, read it back, close). Use it at once; `listenFree` retries when it was lost. */
-export function systemPort(): Promise<number> {
+const issued = new Set<number>();
+
+function bindZero(): Promise<number> {
   return new Promise((ok, fail) => {
     const s = createServer();
     s.once('error', fail);
@@ -27,6 +28,21 @@ export function systemPort(): Promise<number> {
       s.close(() => ok(port));
     });
   });
+}
+
+/**
+ * A port the system gives away right now (bind to 0, read it back, close). Use it at once; `withFreePort` retries when it was lost.
+ * Linux hands a just-closed port out again readily, and the server with network access on listens on every address: so a port is
+ * given out once per process, and only when it can be bound on 127.0.0.1 and on 0.0.0.0.
+ */
+export async function systemPort(): Promise<number> {
+  for (let i = 0; i < 20; i++) {
+    const port = await bindZero();
+    if (issued.has(port) || !(await isFree(port))) continue;
+    issued.add(port);
+    return port;
+  }
+  throw new Error('the system gave no free port in 20 tries');
 }
 
 function canBind(port: number, host: string): Promise<boolean> {

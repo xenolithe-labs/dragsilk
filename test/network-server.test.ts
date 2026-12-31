@@ -16,7 +16,7 @@ import { startServer } from '../src/server/server.ts';
 import { networkStartupText } from '../src/server/startup.ts';
 import { openGraph, reset, testNeo, type Graph } from './graph/helper.ts';
 import { releases } from './graph/kit.ts';
-import { cleanup, holdRangePorts, startTestServer, systemPort, TEST_OWNER_TOKEN, TEST_PORTS, tmp, track, type TestServer } from './helpers.ts';
+import { cleanup, holdRangePorts, startTestServer, systemPort, withFreePort, TEST_OWNER_TOKEN, TEST_PORTS, tmp, track, type TestServer } from './helpers.ts';
 
 /** The mDNS suffix, built here so that no whole computer name stands in this file. */
 const LOCAL = ['', 'local'].join('.');
@@ -90,7 +90,7 @@ beforeAll(() => {
 
 // ───────────────────────────── the server on a fake network ─────────────────────────────
 // ports come from the system, never fixed (two test runs on one computer must not meet); a describe that needs its own takes one in beforeEach
-const P = await systemPort();
+let P = 0; // chosen in beforeAll, right before the server starts (a port picked earlier can be lost to another test file meanwhile)
 let P4 = 0;
 let P5 = 0;
 let P6 = 0;
@@ -100,7 +100,7 @@ beforeEach(async () => {
   P6 = await systemPort();
 });
 const PAGE_MAC = { 'x-dragsilk': '1', 'sec-fetch-site': 'same-origin' };
-const phoneOrigin = `http://${MAC_LAN}:${P}`;
+let phoneOrigin = '';
 let g: Graph;
 let S: TestServer;
 let devicesFile: string;
@@ -108,11 +108,16 @@ let devicesFile: string;
 beforeAll(async () => {
   g = openGraph();
   devicesFile = join(tmp(), '.secrets', 'devices.json');
-  S = await startTestServer({ port: P, extra: { network: true, lan: fakeLan(), peerOverride, devicesFile, pairing: { random: fixedRandom(), maxAttempts: 1000 } } });
+  // with network access on the port stays the same for the whole file; a port lost to another program before the listen is replaced here
+  S = await withFreePort((port) => {
+    P = port;
+    return startTestServer({ port, extra: { network: true, lan: fakeLan(), peerOverride, devicesFile, pairing: { random: fixedRandom(), maxAttempts: 1000 } } });
+  });
+  phoneOrigin = `http://${MAC_LAN}:${P}`;
 });
 afterAll(async () => {
-  await S.close();
-  await g.close();
+  await S?.close(); // a failed set-up is reported once, not hidden behind a TypeError here
+  await g?.close();
   cleanup();
 });
 beforeEach(async () => {
@@ -765,11 +770,13 @@ describe.skipIf(!REAL_LAN)('real LAN address of this computer', () => {
   let RP = 0;
   let R: Awaited<ReturnType<typeof startServer>>;
   beforeAll(async () => {
-    RP = await systemPort();
-    R = await startServer({ ownerToken: TEST_OWNER_TOKEN, neo4j: testNeo(), dataDir: tmp(), config: S.cfg, port: RP, webDist: join(tmp(), 'x'), network: true, devicesFile: join(tmp(), 'd.json'), pairing: { random: fixedRandom() } });
+    R = await withFreePort((port) => {
+      RP = port;
+      return startServer({ ownerToken: TEST_OWNER_TOKEN, neo4j: testNeo(), dataDir: tmp(), config: S.cfg, port, webDist: join(tmp(), 'x'), network: true, devicesFile: join(tmp(), 'd.json'), pairing: { random: fixedRandom() } });
+    });
   });
   afterAll(async () => {
-    await R.close();
+    await R?.close();
   });
   const lan = (method: string, path: string, o: Opts = {}): Promise<Out> => call(RP, method, path, { to: REAL_LAN!, host: `${REAL_LAN}:${RP}`, ...o });
 
