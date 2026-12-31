@@ -118,17 +118,22 @@ describe('editing and reopening', () => {
     expect(c).toMatchObject({ by: 'designer', system: true });
     expect(String(c!['text'])).toMatch(/^designer changed the words of W140: title was "Peek: which design\?", now "Peek: which design now\?"; option a was "Small", now "Small, rounded"; option c added: "x{160}\.\.\. \[cut: 340 more characters\]"\./);
     expect(String(c!['text'])).toContain('kept in the decision\'s history');
-    // an edit of the context alone, or of nothing the owner reads as words, leaves no comment
-    await must(g, 'editDecision', { id, context: 'More context' }, 'designer');
-    expect(await thread(id)).toHaveLength(1);
+    // an edit of the context alone is as visible: the old and the new text are in the comment, and the old text is kept in the history
+    await must(g, 'editDecision', { id, context: 'Option b means we keep the safeguard' }, 'designer');
+    expect(await thread(id)).toHaveLength(2);
+    expect(String((await thread(id))[1]!['text'])).toMatch(/^designer changed the words of W140: context was "Why we ask", now "Option b means we keep the safeguard"\./);
+    expect(String((await dec(id))['history'])).toContain('context was: Why we ask');
+    // the same words again change nothing and say nothing
+    await refused(g, 'editDecision', { id, context: 'Option b means we keep the safeguard' }, 'nothing to change', 'designer');
+    expect(await thread(id)).toHaveLength(2);
     // a removed option is said too
     await must(g, 'editDecision', { id, options: [{ key: 'a', text: 'Small, rounded' }, { key: 'b', text: 'Large' }] }, 'designer');
-    expect(String((await thread(id))[1]!['text'])).toContain('option c removed (was "xxxx');
+    expect(String((await thread(id))[2]!['text'])).toContain('option c removed (was "xxxx');
   });
 
   it('the owner\'s own edit (the page) leaves no comment: the owner is not told about what the owner did', async () => {
     const id = await ask();
-    await must(g, 'editDecision', { id, title: 'The owner rewords it' }, 'owner');
+    await must(g, 'editDecision', { id, title: 'The owner rewords it', context: 'And explains it' }, 'owner');
     expect(await thread(id)).toEqual([]);
   });
 
