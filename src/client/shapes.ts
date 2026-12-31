@@ -2,6 +2,7 @@
 // functions of plain data: no imports, no network, no Node API, so the same code runs in the typed client and in the
 // sandbox. The table says which shape a read uses (`list` in src/client/agent-ops.ts); runtime.ts calls it after the
 // read, and cuts the rows to the limit.
+import { decisionIdsOf, matchesAbout, matchesKind } from '../lib/feed-match.ts';
 import { inProjectOf, qualifyReleaseIn } from '../lib/project-scope.ts';
 
 /** One page of a list: at most `limit` rows from `offset`, how many there were in all, and where the next page starts (null: this is the last). */
@@ -165,10 +166,15 @@ export const SHAPES: Record<string, (data: unknown, a: Args) => unknown[]> = {
     const kind = oneOf(text(a, 'for'), ['decision', 'comment'], 'for');
     const about = text(a, 'about');
     const ids = (c: Rec): string[] => list(c['changed']).map((x) => String(x['id']));
-    const isDecision = (c: Rec): boolean => String(c['action']).startsWith('decision.') || list(c['changed']).some((x) => x['__typename'] === 'Decision' || x['__typename'] === 'Option');
-    return list(data)
-      .filter((c) => (kind !== 'decision' || isDecision(c)) && (kind !== 'comment' || c['action'] === 'comment') && (about === undefined || ids(c).some((id) => id === about || id.split('/')[0] === about)))
-      .map((c) => ({ n: c['ownerN'], at: c['at'], action: c['action'], summary: c['summary'], device: (c['device'] as string | null) ?? null, acknowledged: c['pickedUpAt'] !== null && c['pickedUpAt'] !== undefined, undone: c['undone'] === true, changed: ids(c) }));
+    const whole = (data ?? {}) as Rec; // { ownerChanges, decisions }: the decisions say what each was asked about
+    const rows = list(whole['ownerChanges']).map((c) => ({ c, e: { action: String(c['action']), changed: list(c['changed']).map((x) => ({ __typename: String(x['__typename']), id: String(x['id']) })) } }));
+    // the same matching as `dragsilk wait --for/--about` (src/lib/feed-match.ts): a decision asked about the record counts too
+    const aboutOf = new Map<string, string[]>();
+    for (const d of list(whole['decisions'])) aboutOf.set(String(d['id']), list(d['about']).map((r) => String(r['id'])));
+    const wanted = new Set(about === undefined ? [] : [about]);
+    return rows
+      .filter(({ e }) => matchesKind(e, kind) && matchesAbout(e, wanted, aboutOf))
+      .map(({ c }) => ({ n: c['ownerN'], at: c['at'], action: c['action'], summary: c['summary'], device: (c['device'] as string | null) ?? null, acknowledged: c['pickedUpAt'] !== null && c['pickedUpAt'] !== undefined, undone: c['undone'] === true, changed: ids(c) }));
   },
   decision(data) {
     return list(data).map((d) => {

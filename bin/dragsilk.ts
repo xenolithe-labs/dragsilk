@@ -10,6 +10,7 @@ import { reposOf } from '../src/config.ts';
 import { loadInstallation } from '../src/profile/load.ts';
 import { findProjectHint, qualifyRelease, type ProjectHint } from '../src/cli/project-hint.ts';
 import { inProjectOf } from '../src/lib/project-scope.ts';
+import { decisionIdsOf, matchesAbout, matchesKind } from '../src/lib/feed-match.ts';
 import { assertNotWatched, homeIdOf, LIVE_NEO4J_URI, parseEnv, repoRoot } from '../src/env.ts';
 import { checkoutId } from '../src/lib/bugs.ts';
 import { LONG_WAIT_MS, NotReachable, WAIT_MS, findServer, runQuery } from '../src/cli/client.ts';
@@ -1373,8 +1374,6 @@ async function cmdWait(argv: string[]): Promise<void> {
   }
   const asJson = values.json === true;
   const about_ = new Set(about);
-  const isDecision = (c: FeedChange): boolean => c.action.startsWith('decision.') || c.changed.some((x) => x.__typename === 'Decision' || x.__typename === 'Option');
-  const decisionIdsOf = (c: FeedChange): string[] => c.changed.filter((x) => x.__typename === 'Decision' || x.__typename === 'Option').map((x) => x.id.split('/')[0]!);
   const askedDecisions = about.filter((a) => DECISION_RE.test(a));
 
   /** The text to print when something is waiting for the reader now, else null. It changes nothing: `wait` never acknowledges. */
@@ -1389,7 +1388,7 @@ async function cmdWait(argv: string[]): Promise<void> {
     };
     // an entry is about a record when it touched it, or (a decision) when the decision was asked about it (`dragsilk ask --about <slug>`)
     const keep = async (rows: FeedChange[]): Promise<FeedChange[]> => {
-      const kindOk = rows.filter((c) => (what !== 'decision' || isDecision(c)) && (what !== 'comment' || c.action === 'comment'));
+      const kindOk = rows.filter((c) => matchesKind(c, what));
       if (about_.size === 0) return kindOk;
       const decisionIds = [...new Set(kindOk.flatMap(decisionIdsOf))];
       const aboutOf = new Map<string, string[]>();
@@ -1397,7 +1396,7 @@ async function cmdWait(argv: string[]): Promise<void> {
         const d = await read<{ decisions: { id: string; about: { id: string }[] }[] }>(`query($ids: [ID!]) { decisions(where: { id: { in: $ids } }) { id about { __typename ... on Work { id } ... on Item { id } ... on Bug { id } } } }`, { ids: decisionIds });
         for (const x of d.decisions) aboutOf.set(x.id, x.about.map((a) => a.id));
       }
-      return kindOk.filter((c) => c.changed.some((x) => about_.has(x.id) || about_.has(x.id.split('/')[0]!)) || decisionIdsOf(c).some((id) => (aboutOf.get(id) ?? []).some((a) => about_.has(a))));
+      return kindOk.filter((c) => matchesAbout(c, about_, aboutOf));
     };
     const f = await loadFeed(read, false, keep);
     // a decision named with --about that is answered already (its feed entry may be acknowledged long ago): that counts, unless --for feed

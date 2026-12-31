@@ -79,6 +79,19 @@ describe('I-151: the list shapes without a server', () => {
     expect(pageOffset(undefined)).toBe(0);
   });
 
+  it('feed about matches an answer to a decision asked about the record, as wait --about does (one shared matcher)', () => {
+    const rows = [
+      { ownerN: 1, at: 'a', action: 'decision.answer', summary: 's', pickedUpAt: null, undone: false, changed: [{ __typename: 'Decision', id: 'W12' }, { __typename: 'Option', id: 'W12/a' }] },
+      { ownerN: 2, at: 'b', action: 'item.edit', summary: 's', pickedUpAt: null, undone: false, changed: [{ __typename: 'Item', id: 'I-001' }] },
+    ];
+    const data = { ownerChanges: rows, decisions: [{ id: 'W12', about: [{ __typename: 'Work', id: 'login-page' }] }] };
+    expect(SHAPES['feed']!(data, { about: 'login-page' }).map((r) => (r as { n: number }).n)).toEqual([1]);
+    expect(SHAPES['feed']!(data, { about: 'W12' }).map((r) => (r as { n: number }).n)).toEqual([1]);
+    expect(SHAPES['feed']!(data, { about: 'W12/a' }).map((r) => (r as { n: number }).n)).toEqual([1]);
+    expect(SHAPES['feed']!(data, { about: 'I-001', for: 'decision' })).toEqual([]);
+    expect(SHAPES['feed']!(data, { about: 'other' })).toEqual([]);
+  });
+
   it('every list read of the table names a shape that exists', () => {
     const lists = Object.entries(AGENT_READS).filter(([, e]) => 'list' in e);
     expect(lists.length).toBeGreaterThanOrEqual(9);
@@ -120,15 +133,15 @@ describe('I-155 and I-157: the feed and decision shapes without a server', () =>
     { ownerN: 6, at: 'b', action: 'comment', summary: 's6', device: 'phone', pickedUpAt: '2026-12-31', undone: true, changed: [{ __typename: 'Work', id: 'slice8' }] },
     { ownerN: 7, at: 'c', action: 'decision.answer', summary: 's7', device: null, pickedUpAt: null, undone: false, changed: [{ __typename: 'Decision', id: 'W9' }, { __typename: 'Option', id: 'W9/a' }] },
   ];
-  it('the feed keeps the order it is given, with the number to acknowledge; filters by kind (as wait --for) and by record', () => {
-    expect(SHAPES['feed']!(rows, {})[0]).toEqual({ n: 5, at: 'a', action: 'item.edit', summary: 's5', device: null, acknowledged: false, undone: false, changed: ['I-002'] });
-    expect(SHAPES['feed']!(rows, {}).map((r) => (r as { n: number }).n)).toEqual([5, 6, 7]);
-    expect(SHAPES['feed']!(rows, { for: 'comment' }).map((r) => (r as { n: number }).n)).toEqual([6]);
-    expect(SHAPES['feed']!(rows, { for: 'decision' }).map((r) => (r as { n: number }).n)).toEqual([7]);
-    expect(SHAPES['feed']!(rows, { about: 'W9' }).map((r) => (r as { n: number }).n)).toEqual([7]);
-    expect(SHAPES['feed']!(rows, { about: 'I-002' }).map((r) => (r as { n: number }).n)).toEqual([5]);
-    expect(SHAPES['feed']!(rows, { about: 'nothing' })).toEqual([]);
-    expect(() => SHAPES['feed']!(rows, { for: 'anything' })).toThrow(/for "anything" is not one of: decision, comment/);
+  it('the feed keeps the order it is given, with the number to acknowledge; filters by kind and by record (the matching code is shared with wait)', () => {
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, {})[0]).toEqual({ n: 5, at: 'a', action: 'item.edit', summary: 's5', device: null, acknowledged: false, undone: false, changed: ['I-002'] });
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, {}).map((r) => (r as { n: number }).n)).toEqual([5, 6, 7]);
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { for: 'comment' }).map((r) => (r as { n: number }).n)).toEqual([6]);
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { for: 'decision' }).map((r) => (r as { n: number }).n)).toEqual([7]);
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { about: 'W9' }).map((r) => (r as { n: number }).n)).toEqual([7]);
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { about: 'I-002' }).map((r) => (r as { n: number }).n)).toEqual([5]);
+    expect(SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { about: 'nothing' })).toEqual([]);
+    expect(() => SHAPES['feed']!({ ownerChanges: rows, decisions: [] }, { for: 'anything' })).toThrow(/for "anything" is not one of: decision, comment/);
   });
 
   it('a decision is one row with its options in order, the recommendation and the recommendation changes parsed', () => {
@@ -869,12 +882,21 @@ describe('the MCP server against a real tracker server: parity with the command 
       expect(await feedPage(mcp, { limit: 1 })).toMatchObject({ total: 3, more: true });
     });
 
-    it('filters by kind and by record, as wait --for and --about do', async () => {
+    it('filters by kind and by record with the matching of wait: an owner\'s answer to a decision asked about the record is about the record', async () => {
       const c = await feedPage(mcp, { for: 'comment' });
       expect(c.rows.map((r) => [r.action, r.changed])).toEqual([['comment', ['slice8']]]);
       expect((await feedPage(mcp, { about: 'I-002' })).total).toBe(2);
       expect((await feedPage(mcp, { about: 'W141' })).total).toBe(0);
       expect((await feedPage(mcp, { for: 'decision' })).total).toBe(0);
+      // the decision was asked about slice8: its answer touched W-n only, and still counts for about=slice8, as with wait --about
+      const asked = await must(g, 'ask', { title: 'Asked about slice8', options: [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }], recommendation: 'a', about: ['slice8'] }, 'designer');
+      await must(g, 'answerDecision', { id: asked.id!, answer: 'a', note: 'fine' }, 'owner');
+      const about = await feedPage(mcp, { about: 'slice8' });
+      expect(about.rows.map((r) => r.action).sort()).toEqual(['comment', 'decision.answer']);
+      expect((await feedPage(mcp, { about: 'slice8', for: 'decision' })).rows.map((r) => r.action)).toEqual(['decision.answer']);
+      expect((await feedPage(mcp, { about: 'W141' })).total).toBe(0);
+      const ansN = about.rows.find((r) => r.action === 'decision.answer')!.n;
+      expect((await write(mcp, 'acknowledge', { ownerNs: [ansN] })).isError).toBeFalsy(); // keeps the counts of the next tests
       const bad = await read(mcp, 'feed', { for: 'everything' });
       expect(text(bad)).toMatch(/for "everything" is not one of: decision, comment/);
     });

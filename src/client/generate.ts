@@ -161,7 +161,7 @@ export function collect(schema: GraphQLSchema): { emitter: Emitter; fns: Fn[] } 
     const errors = validate(schema, doc);
     if (errors.length) throw new Error(`read ${name}: ${errors.map((x) => x.message).join('; ')}`);
     const op = doc.definitions[0] as OperationDefinitionNode;
-    if (doc.definitions.length !== 1 || op.operation !== 'query' || op.selectionSet.selections.length !== 1) throw new Error(`read ${name}: one query with one root field`);
+    if (doc.definitions.length !== 1 || op.operation !== 'query' || (op.selectionSet.selections.length !== 1 && (entry as ReadEntry).list?.whole !== true)) throw new Error(`read ${name}: one query with one root field (only a list read that takes the whole answer may have more)`);
     const root = op.selectionSet.selections[0]!;
     if (root.kind !== Kind.FIELD || root.alias) throw new Error(`read ${name}: a plain root field`);
     const field = query.getFields()[root.name.value]!;

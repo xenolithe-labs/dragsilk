@@ -218,8 +218,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
   const limits = { listDefault: o.listDefault ?? DEFAULT_LIST_DEFAULT, listMax: o.listMax ?? DEFAULT_LIST_MAX };
   const feedLimits = { listDefault: o.feedMax ?? DEFAULT_FEED_MAX, listMax: o.feedMax ?? DEFAULT_FEED_MAX };
   for (const [name, entry] of Object.entries(AGENT_READS) as [string, ReadEntry][]) {
-    const root = rootField(entry.document);
     const { list } = entry;
+    const root = list?.whole === true ? null : rootField(entry.document);
     if (!list) {
       reads[name] = (args?: Record<string, unknown>) => read(entry.document, args, root, entry.waitMs);
       continue;
