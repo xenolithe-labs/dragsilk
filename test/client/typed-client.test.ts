@@ -1,0 +1,167 @@
+// The typed client (I-134): the generated file is what the tables and the schema produce, the agent surface is a
+// deliberate choice for every mutation of the table, its size stays within the budget an agent reads, the runtime
+// speaks track's protocol with plain fetch, and one example program runs against a real server.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MUTATION_ARGS, mutationDocument } from '../../src/cli/ops.ts';
+import { AGENT_MUTATIONS, AGENT_READS, NOT_FOR_AGENTS } from '../../src/client/agent-ops.ts';
+import { generate, loadSchema, OUT_INDEX, OUT_TS, render, ROOT } from '../../src/client/generate.ts';
+import { tracker, TrackerFault, TrackerRefused, TrackerUnreachable } from '../../src/client/tracker.gen.ts';
+import { finishWork } from '../../examples/typed-client/finish-work.ts';
+import { cleanup, startTestServer, type TestServer } from '../helpers.ts';
+import { openGraph, reset, type Graph } from '../graph/helper.ts';
+import { must, releases } from '../graph/kit.ts';
+
+/** The size budget of what an agent reads (characters; about four make a token). design/open-source/features/typed-client.md */
+const BUDGET = { ts: 8000, index: 3500 };
+
+describe('the generated client is in step with its sources', () => {
+  it('regenerating gives the committed files byte for byte (run node src/client/generate.ts when this fails)', () => {
+    const out = generate();
+    expect(readFileSync(join(ROOT, OUT_TS), 'utf8')).toBe(out.ts);
+    expect(readFileSync(join(ROOT, OUT_INDEX), 'utf8')).toBe(out.index);
+  });
+
+  it('every mutation of the operation table is either for agents or listed with the reason it is not', () => {
+    const agent = Object.keys(AGENT_MUTATIONS);
+    const not = Object.keys(NOT_FOR_AGENTS);
+    expect(agent.filter((n) => not.includes(n))).toEqual([]);
+    expect([...agent, ...not].sort(), 'classify the new mutation in AGENT_MUTATIONS or NOT_FOR_AGENTS (src/client/agent-ops.ts), then run node src/client/generate.ts').toEqual(Object.keys(MUTATION_ARGS).sort());
+    for (const owner of ['answerDecision', 'logDecision', 'acknowledge', 'importRuns', 'syncNow']) expect(agent).not.toContain(owner);
+  });
+
+  it('a read whose query is gone from the schema stops the generator', () => {
+    const sdl = readFileSync(join(ROOT, 'graphql', 'schema.graphql'), 'utf8').replace(/^\s*findRecords\(.*$/m, '');
+    expect(() => render(loadSchema(sdl))).toThrow(/read find: .*findRecords/);
+  });
+
+  it('what an agent reads stays within the budget', () => {
+    const out = generate();
+    expect(out.ts.length).toBeLessThanOrEqual(BUDGET.ts);
+    expect(out.index.length).toBeLessThanOrEqual(BUDGET.index);
+  });
+
+  it('the client itself uses no Node-only API', () => {
+    for (const f of ['src/client/runtime.ts', 'src/client/agent-ops.ts', 'src/client/tracker.gen.ts', 'src/cli/ops.ts']) {
+      const src = readFileSync(join(ROOT, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+      expect(src, f).not.toMatch(/from 'node:|\bprocess\.|\brequire\(|\bBuffer\b/);
+      for (const m of src.matchAll(/from '([^']+)'/g)) expect(m[1], `${f} imports ${m[1]}`).toMatch(/^\.\.?\//);
+    }
+  });
+});
+
+interface Sent {
+  url: string;
+  headers: Record<string, string>;
+  body: { query: string; variables: Record<string, unknown> };
+}
+function stub(answers: (() => Response)[]): { fetch: typeof fetch; sent: Sent[] } {
+  const sent: Sent[] = [];
+  const f = (async (url: string | URL | Request, init?: RequestInit) => {
+    sent.push({ url: String(url), headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) as Sent['body'] });
+    const next = answers.shift();
+    if (!next) throw new TypeError('fetch failed');
+    return next();
+  }) as typeof fetch;
+  return { fetch: f, sent };
+}
+const json = (status: number, body: unknown): (() => Response) => () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+describe('the runtime', () => {
+  it("sends track's document with the header and the caller, and numbers the writes of a run", async () => {
+    const done = { ok: true, id: 'acme-app-login', message: null, change: { id: 'C-000001', n: 1, ownerN: null, summary: 's' } };
+    const s = stub([json(200, { data: { setStage: done } }), json(200, { data: { addNote: done } })]);
+    const t = tracker({ by: 'agent-7', run: 'r1', url: 'http://127.0.0.1:1/', fetch: s.fetch });
+    expect(await t.setStage({ id: 'acme-app-login', stage: 'build', note: undefined })).toEqual(done);
+    await t.addNote({ id: 'acme-app-login', section: 'plan', text: 'x' });
+    expect(s.sent[0]!.url).toBe('http://127.0.0.1:1/graphql');
+    expect(s.sent[0]!.headers['x-dragsilk']).toBe('1');
+    expect(s.sent[0]!.body.query).toBe(mutationDocument('setStage', { id: 'acme-app-login', stage: 'build' }));
+    expect(s.sent[0]!.body.variables).toEqual({ id: 'acme-app-login', stage: 'build', caller: { by: 'agent-7', clientKey: 'r1/1' } });
+    expect(s.sent[1]!.body.variables['caller']).toEqual({ by: 'agent-7', clientKey: 'r1/2' });
+    expect(t.applied).toBe(2);
+  });
+
+  it('a refusal, an outage and a fault are three errors, each with the writes applied before it', async () => {
+    const done = { ok: true, id: 'x', message: null, change: null };
+    const s = stub([json(200, { data: { addNote: done } }), json(200, { data: null, errors: [{ message: 'no such work', extensions: { code: 'NOT_FOUND' } }] }), json(503, { errors: [{ message: 'db down', extensions: { code: 'DB_DOWN' } }] }), json(500, { errors: [{ message: 'internal' }] })]);
+    const t = tracker({ by: 'agent-7', run: 'r2', fetch: s.fetch });
+    await t.addNote({ id: 'x', section: 'log', text: 'a' });
+    const refused = await t.handBack({ id: 'nope', summary: 's' }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(TrackerRefused);
+    expect(refused).toMatchObject({ code: 'NOT_FOUND', message: 'no such work', applied: 1 });
+    expect(await t.context({ id: 'x' }).catch((e: unknown) => e)).toBeInstanceOf(TrackerUnreachable);
+    expect(await t.find({ q: 'x' }).catch((e: unknown) => e)).toBeInstanceOf(TrackerFault);
+    expect(await t.link({ id: 'x' }).catch((e: unknown) => e)).toBeInstanceOf(TrackerUnreachable); // fetch itself failed
+  });
+
+  it('a read answers its root field; query() refuses a write; the owner names are refused before anything is sent', async () => {
+    const s = stub([json(200, { data: { link: '#/work/x' } })]);
+    const t = tracker({ by: 'agent-7', run: 'r3', fetch: s.fetch });
+    expect(await t.link({ id: 'x' })).toBe('#/work/x');
+    expect(s.sent[0]!.body.query).toBe(AGENT_READS.link.document);
+    await expect(t.query('# a comment\n mutation { archive(id: "x") { ok } }')).rejects.toBeInstanceOf(TrackerRefused);
+    expect(() => tracker({ by: 'owner' })).toThrow(/owner's name/);
+    expect(() => tracker({ by: ' ' })).toThrow(/say who is calling/);
+    expect(s.sent).toHaveLength(1);
+  });
+
+  it('runs where there is no AbortSignal and no crypto (a sandbox): with a run id it works, without one it says so', async () => {
+    const g0 = globalThis as { AbortSignal?: unknown; crypto?: unknown };
+    const saved = { AbortSignal: Object.getOwnPropertyDescriptor(g0, 'AbortSignal'), crypto: Object.getOwnPropertyDescriptor(g0, 'crypto') };
+    const done = { ok: true, id: 'x', message: null, change: null };
+    const s = stub([json(200, { data: { addNote: done } }), json(200, { data: { link: '#/work/x' } })]);
+    try {
+      delete g0.AbortSignal;
+      delete g0.crypto;
+      expect(typeof g0.AbortSignal).toBe('undefined');
+      const t = tracker({ by: 'agent-7', run: 'r4', fetch: s.fetch });
+      expect(await t.addNote({ id: 'x', section: 'log', text: 'a' })).toEqual(done);
+      expect(await t.link({ id: 'x' })).toBe('#/work/x');
+      expect(() => tracker({ by: 'agent-7', fetch: s.fetch })).toThrow(/no crypto.randomUUID/);
+    } finally {
+      if (saved.AbortSignal) Object.defineProperty(g0, 'AbortSignal', saved.AbortSignal);
+      if (saved.crypto) Object.defineProperty(g0, 'crypto', saved.crypto);
+    }
+    expect(typeof g0.AbortSignal).toBe('function');
+  });
+});
+
+describe('an example program against a real server', () => {
+  let g: Graph;
+  let S: TestServer;
+  beforeAll(async () => {
+    g = openGraph();
+    await reset(g.driver);
+    await releases(g);
+    S = await startTestServer();
+  });
+  afterAll(async () => {
+    await S?.close();
+    await g?.close();
+    cleanup();
+  });
+
+  it('examples/typed-client/finish-work.ts records its writes in one run, each a Change by the agent', async () => {
+    const slug = 'acme-app-login';
+    await must(g, 'newWork', { id: slug, title: 'Log in to acme-app', release: '0.8.0' }, 'orchestrator');
+    const t = tracker({ by: 'agent-7', url: S.url, run: 'run-example' });
+    await t.claimWork({ id: slug, agent: 'agent-7', model: 'm' });
+    const line = await finishWork(t, slug, [
+      ['typecheck', 'pass', 'pnpm typecheck; rc=0'],
+      ['unit tests', 'fail', 'pnpm test; rc=1'],
+    ]);
+    expect(line).toBe('acme-app-login: 6 writes in run run-example');
+    const changes = await t.history({ id: slug });
+    const mine = changes.filter((c) => c.by === 'agent-7');
+    expect(mine).toHaveLength(6);
+    const keys = await t.query<{ history: { by: string; clientKey: string | null }[] }>('query($id: ID!) { history(id: $id) { by clientKey } }', { id: slug });
+    expect(keys.history.filter((c) => c.by === 'agent-7').map((c) => c.clientKey).sort()).toEqual([1, 2, 3, 4, 5, 6].map((n) => `run-example/${n}`));
+    const found = await t.find({ q: 'acme-app' });
+    expect(found.map((r) => r.id)).toContain(slug);
+    const refused = await t.recordCheck({ id: 'no-such-work', name: 'x', result: 'pass' }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(TrackerRefused);
+    expect((refused as TrackerRefused).applied).toBe(6);
+  });
+});

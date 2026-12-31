@@ -1,0 +1,83 @@
+# Decisions: every question with its options, the recommendation, the answer, the pictures under each option and
+# the comments. `changes` lets the page tell an answer that is not picked up yet (an owner change with pickedUpAt null).
+# Sort in the page: open ones first, then by the number in the id (W140 before W9 as numbers). `created` is empty for imported decisions.
+query Decisions {
+  decisions {
+    id
+    title
+    status
+    context
+    answer
+    answerNote
+    answeredAt
+    d
+    archived
+    history
+    recChanges
+    created
+    options(sort: [{ position: ASC }]) {
+      id
+      key
+      text
+      position
+      evidence(sort: [{ at: ASC }]) {
+        id
+        file
+        kind
+        title
+      }
+    }
+    recommends {
+      id
+      key
+    }
+    answeredWith {
+      id
+      key
+    }
+    concerns {
+      id
+    }
+    about {
+      __typename
+      ... on Work {
+        id
+        title
+      }
+      ... on Item {
+        id
+        title
+      }
+      ... on Bug {
+        id
+        title
+      }
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+    evidence(sort: [{ at: ASC }]) {
+      id
+      file
+      kind
+      title
+    }
+    changes(where: { kind: { eq: "owner" } }) {
+      id
+      n
+      ownerN
+      action
+      pickedUpAt
+      undone
+    }
+  }
+}

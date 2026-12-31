@@ -1,0 +1,43 @@
+# The Evidence view: every picture, recording and report, newest first, with what it shows (an option of a decision shows its decision too).
+query Evidence {
+  evidences(sort: [{ at: DESC }]) {
+    id
+    file
+    kind
+    title
+    bytes
+    at
+    addedBy
+    shows {
+      __typename
+      ... on Work {
+        id
+        title
+      }
+      ... on Item {
+        id
+        title
+      }
+      ... on Bug {
+        id
+        title
+      }
+      ... on Decision {
+        id
+        title
+      }
+      ... on Option {
+        id
+        key
+        decision {
+          id
+          title
+        }
+      }
+      ... on Release {
+        id
+        releaseTitle: title
+      }
+    }
+  }
+}

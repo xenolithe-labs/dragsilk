@@ -1,0 +1,44 @@
+# Round 4, slice 2. The Features view: grouped by domain (names as the registry writes them), counts per domain, every row with
+# what the view shows. All variables are optional filters; the page may also filter the rows it holds (about 514).
+query Features($domain: String, $status: String, $edition: String, $hasOpenBugs: Boolean, $hasWork: Boolean, $noHelpPage: Boolean, $search: String) {
+  featureList(domain: $domain, status: $status, edition: $edition, hasOpenBugs: $hasOpenBugs, hasWork: $hasWork, noHelpPage: $noHelpPage, search: $search) {
+    ref
+    sha
+    source
+    total
+    shown
+    openBugs
+    work
+    note
+    domains {
+      name
+      features
+      shipped
+      inProgress
+      planned
+      openBugs
+      work
+      rows {
+        id
+        domain
+        description
+        status
+        edition
+        since
+        slice
+        initiative
+        initiativeRecord
+        initiativeState
+        package
+        openBugs
+        work
+        bugReach { direct ownerPackage shared }
+        workReach { direct ownerPackage shared }
+        documents
+        noHelpPage
+        patternNoFiles
+        agent
+      }
+    }
+  }
+}

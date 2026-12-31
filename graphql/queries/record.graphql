@@ -1,0 +1,363 @@
+# One record's detail (the record page): variables {"id": "I-012"} (an item, work slug, bug, decision, evidence or release id).
+# Exactly one of the lists items / works / bugs / decisions / evidences / releases has one entry; the others are empty.
+# Links both ways, evidence, comments and the history (every change that touched the record, newest first). `link` is the stable link.
+# An unknown id answers the list queries with empty lists and `history` / `link` with a NOT_FOUND error.
+query Record($id: ID!) {
+  link(id: $id)
+  history(id: $id, limit: 200) {
+    id
+    n
+    ownerN
+    kind
+    at
+    action
+    summary
+    from
+    to
+    by
+    device
+    pickedUpAt
+    undone
+  }
+  items(where: { id: { eq: $id } }) {
+    id
+    title
+    description
+    status
+    group
+    archived
+    created
+    updated
+    release {
+      id
+      title
+    }
+    work {
+      id
+      title
+      stage
+      state
+    }
+    bugs {
+      id
+      title
+      effectiveSeverity
+      status
+    }
+    decisions {
+      id
+      title
+      status
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+    evidence(sort: [{ at: ASC }]) {
+      id
+      file
+      kind
+      title
+      bytes
+    }
+  }
+  works(where: { id: { eq: $id } }) {
+    id
+    title
+    stage
+    state
+    waitingOn
+    effectiveWaitingOn
+    turn {
+      who
+      cause
+      since
+      commentId
+      by
+    }
+    waitingNote
+    model
+    brief
+    plan
+    next
+    claimedAt
+    updated
+    archived
+    release: inRelease {
+      id
+      title
+    }
+    builds {
+      id
+      title
+    }
+    branches {
+      id
+    }
+    worktrees {
+      id
+    }
+    workedBy {
+      id
+    }
+    checks {
+      name
+      result
+      note
+      at
+    }
+    reviews {
+      kind
+      verdict
+      file
+      at
+    }
+    notes(sort: [{ at: DESC }]) {
+      id
+      kind
+      text
+      at
+      by
+    }
+    bugs {
+      id
+      title
+      effectiveSeverity
+    }
+    decisions {
+      id
+      title
+      status
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+    evidence(sort: [{ at: ASC }]) {
+      id
+      file
+      kind
+      title
+      bytes
+    }
+  }
+  bugs(where: { id: { eq: $id } }) {
+    id
+    title
+    severity
+    status
+    kind
+    area
+    found
+    source
+    fixedIn
+    text
+    path
+    ownerSeverity
+    ownerReason
+    ownerSeverityAt
+    effectiveSeverity
+    severityPending
+    gone
+    firstSeenHead
+    firstSeenAt
+    pictures {
+      id
+      file
+      title
+      role
+      at
+    }
+    seenInConnection {
+      edges {
+        properties {
+          severity
+          status
+        }
+        node {
+          id
+          reference
+        }
+      }
+    }
+    holds {
+      id
+    }
+    foundBy {
+      id
+      title
+    }
+    coveredBy {
+      id
+      title
+    }
+    decisions {
+      id
+      title
+      status
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+    evidence(sort: [{ at: ASC }]) {
+      id
+      file
+      kind
+      title
+      bytes
+    }
+  }
+  decisions(where: { id: { eq: $id } }) {
+    id
+    title
+    status
+    turn {
+      who
+      cause
+      since
+      commentId
+      by
+    }
+    context
+    answer
+    answerNote
+    answeredAt
+    d
+    archived
+    history
+    options(sort: [{ position: ASC }]) {
+      id
+      key
+      text
+      evidence {
+        id
+        file
+        kind
+        title
+      }
+    }
+    recommends {
+      key
+    }
+    concerns {
+      id
+    }
+    answeredWith {
+      key
+    }
+    about {
+      __typename
+      ... on Work {
+        id
+        title
+      }
+      ... on Item {
+        id
+        title
+      }
+      ... on Bug {
+        id
+        title
+      }
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+    evidence(sort: [{ at: ASC }]) {
+      id
+      file
+      kind
+      title
+      bytes
+    }
+  }
+  evidences(where: { id: { eq: $id } }) {
+    id
+    file
+    kind
+    title
+    bytes
+    at
+    addedBy
+    shows {
+      __typename
+      ... on Work {
+        id
+        title
+      }
+      ... on Item {
+        id
+        title
+      }
+      ... on Bug {
+        id
+        title
+      }
+      ... on Decision {
+        id
+        title
+      }
+      ... on Option {
+        id
+        key
+      }
+      ... on Release {
+        id
+        releaseTitle: title
+      }
+    }
+  }
+  releases(where: { id: { eq: $id } }) {
+    id
+    title
+    status
+    note
+    position
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+      also {
+        id
+        kind
+        title
+        source
+      }
+    }
+  }
+}

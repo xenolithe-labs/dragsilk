@@ -1,0 +1,15 @@
+# The page's idea of "checkouts": the reference checkouts decide a bug's state (name = branch, release = what it carries),
+# and every other worktree's branch is shown as "only on branch X" for a bug that no reference checkout has.
+query Checkouts {
+  worktrees {
+    id
+    path
+    reference
+    branch {
+      id
+    }
+    carries {
+      id
+    }
+  }
+}

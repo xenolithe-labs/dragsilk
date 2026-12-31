@@ -1,0 +1,69 @@
+# Bugs and backlog, the bugs list: every open bug that some checkout still holds, with the owner's judgement.
+# The page ranks by effectiveSeverity (blocker, unknown, major, minor), then `found` newest first.
+# `severityPending` is true while the owner's severity differs from the repository's; `ownerReason` and `ownerSeverityAt` say why and when.
+# `comments { id }` lets the page say "you commented, no severity set" (ownerSeverity is null and there are comments).
+query OpenBugs {
+  bugs(where: { status: { eq: "open" }, NOT: { gone: { eq: true } } }) {
+    id
+    title
+    severity
+    status
+    kind
+    area
+    found
+    source
+    fixedIn
+    path
+    ownerSeverity
+    ownerReason
+    ownerSeverityAt
+    effectiveSeverity
+    severityPending
+    myOrder
+    syncedAt
+    firstSeenHead
+    # Round 4: the first `before` picture for the card (null = no frame), and the code marker (changed | elsewhere | checking | null)
+    thumbnail {
+      id
+      file
+      title
+      role
+    }
+    codeMarker
+    seenInConnection {
+      edges {
+        properties {
+          severity
+          status
+          at
+        }
+        node {
+          id
+          reference
+        }
+      }
+    }
+    holds {
+      id
+    }
+    foundBy {
+      id
+      title
+    }
+    coveredBy {
+      id
+      title
+    }
+    comments {
+      id
+    }
+    queuedConnection {
+      edges {
+        properties {
+          position
+          at
+        }
+      }
+    }
+  }
+}

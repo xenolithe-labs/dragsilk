@@ -1,0 +1,124 @@
+/* Round 5: the context of a record (what it is, why it exists, what it is related to) and the Summary field of the create forms.
+   Colours come from the tokens only, so light and dark both hold. Nothing here relies on colour alone: a mark is a word. */
+
+/* the two parts of a context */
+.cx-parts { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 72ch; }
+.cx-lab { margin: 0 0 2px; font-size: var(--fs-s); line-height: var(--lh-s); font-weight: var(--fw-strong); color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+.cx-part .md > :first-child { margin-top: 0; }
+.cx-part .md > :last-child { margin-bottom: 0; }
+.btn.cx-more { padding-left: 0; color: var(--accent); min-height: var(--hit); background: none; border-color: transparent; text-decoration: underline; }
+.wrap.phone .cx-parts .md { font-size: 16px; line-height: 24px; }
+.wrap.phone .cx-lab { font-size: 13px; }
+.cx-dec { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+/* the Context section of a record page */
+.ctx-sec { display: flex; flex-direction: column; gap: var(--sp-3); }
+.ctx-sec .sec-h { margin: 0; }
+.cx-row { display: flex; flex-direction: column; gap: 2px; }
+.cx-h { font-size: var(--fs-s); line-height: var(--lh-s); color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
+.cx-p { margin: 0; max-width: 72ch; }
+.cx-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.cx-empty .btn { min-height: var(--hit); }
+
+/* Related: one line with a count, opening in place */
+.cx-rel { border-top: 1px solid var(--border); padding-top: var(--sp-1); }
+.cx-rel > summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); font-weight: var(--fw-strong); color: var(--accent); list-style: none; }
+.cx-rel > summary::-webkit-details-marker { display: none; }
+.cx-rel > summary::before { content: ""; width: 7px; height: 7px; margin: 0 var(--sp-2) 0 2px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .12s; }
+.cx-rel[open] > summary::before { transform: rotate(45deg); }
+.cx-rel > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.cx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.cx-list + .cx-list { margin-top: var(--sp-3); }
+.cx-line { line-height: 1.45; overflow-wrap: anywhere; }
+.cx-kind { font-size: var(--fs-s); text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
+.cx-ki { font-weight: var(--fw-strong); }
+.cx-ki a { white-space: nowrap; }
+.cx-word { font-weight: normal; font-size: var(--fs-s); color: var(--text-2); }
+.cx-ki a { font-family: var(--font-mono); font-size: var(--fs-s); }
+.cx-proj { margin-left: 6px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 9px; font-size: var(--fs-xs); font-weight: normal; color: var(--text-2); }
+.cx-mark { display: inline-block; margin-right: 6px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: var(--fs-xs); line-height: 16px; color: var(--text-2); vertical-align: 1px; }
+.cx-agent { background: var(--accent-bg); }
+.cx-rule { background: var(--surface-3); }
+.cx-title { font-style: italic; color: var(--text-2); }
+.cx-exp { background: none; border: 0; padding: 0 6px; margin-left: 4px; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; }
+/* a touch target of 44 px that does not stretch the line it sits in */
+.wrap.phone .cx-exp { padding: 12px 10px; margin: -12px -4px -12px 0; }
+.cx-exp:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* the small Add forms */
+.cx-form { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 72ch; }
+.cx-form .fld .field { width: 100%; }
+.cx-act { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* the Summary field */
+.sumf .sumf-help { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.sumf .sumf-n { flex: none; font-variant-numeric: tabular-nums; }
+.sumf .sumf-n.near { color: var(--warn); font-weight: var(--fw-strong); }
+.sumf .field { width: 100%; }
+
+/* the "Add an item" form: a visible label on each field, the reason under a disabled Add */
+.addform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-3) var(--sp-4); align-items: start; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); background: var(--surface-2); }
+.addform .fld .field { width: 100%; }
+.addform .addform-r { max-width: 320px; }
+.addform .addform-b { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.addform .why { font-size: var(--fs-s); color: var(--text-2); }
+.addform .lab { display: block; font-weight: var(--fw-strong); font-size: var(--fs-s); margin-bottom: 4px; }
+.addform .hint { font-size: var(--fs-s); color: var(--text-3); margin-top: 4px; }
+@media (max-width: 640px) {
+  .addform { grid-template-columns: minmax(0, 1fr); padding: var(--sp-3); }
+  .addform .addform-r { max-width: none; }
+}
+
+/* a focused control is never hidden under the pinned bar of the phone */
+.wrap.phone .main { scroll-padding-bottom: 24px; }
+
+.rp-h .ctx-sec { margin-top: var(--sp-4); }
+
+/* touch: every control of the context is 44 px, the ones inside a line of text by padding that does not stretch the line */
+.wrap.phone .cx-rel > summary { min-height: 44px; }
+.wrap.phone .btn.cx-more { min-height: 44px; }
+.wrap.phone .cx-ki a { display: inline-block; padding: 13px 8px; margin: -13px -4px; min-width: 44px; text-align: center; }
+
+/* the labels, help and refusals of the Summary field and the Add forms read the same inside and outside a dialog */
+.sumf .lab, .cx-form .lab, .addform .lab { display: block; font-weight: var(--fw-strong); font-size: var(--fs-s); line-height: var(--lh-s); margin-bottom: 4px; }
+.sumf .hint, .cx-form .hint { font-size: var(--fs-s); color: var(--text-3); margin-top: 4px; }
+.sumf .err, .cx-form .err, .addform .err { color: var(--bad); font-size: var(--fs-s); line-height: var(--lh-s); font-weight: var(--fw-strong); margin: 4px 0 0; display: flex; gap: 6px; align-items: flex-start; }
+.sumf .err::before, .cx-form .err::before, .addform .err::before { content: "!"; flex: none; width: 14px; height: 14px; border-radius: 3px; background: var(--bad); color: var(--surface); font: 700 10px/14px var(--font); text-align: center; margin-top: 2px; }
+.wrap.phone .sumf .lab, .wrap.phone .cx-form .lab { font-size: 14px; line-height: 20px; }
+.wrap.phone .sumf .hint, .wrap.phone .sumf .err, .wrap.phone .cx-form .hint, .wrap.phone .cx-form .err { font-size: 13px; line-height: 18px; }
+
+/* round 5 fix round 2 (review of the built screens) */
+/* a word that keeps its case inside an upper-case kicker: "no release" */
+.noup { text-transform: none; }
+/* a decision with no background written: one muted line, no Add */
+.cx-none { margin: 0; max-width: 72ch; }
+/* the legend of Related, inside it */
+.cx-about { margin-top: var(--sp-3); font-size: var(--fs-s); color: var(--text-2); }
+.cx-about > summary { cursor: pointer; display: flex; align-items: center; min-height: 32px; width: fit-content; color: var(--accent); text-decoration: underline; }
+.cx-about > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.cx-about p { margin: var(--sp-1) 0 0; max-width: 72ch; }
+.wrap.phone .cx-about > summary { min-height: 44px; }
+/* the counter of the context editor sits like the Summary counter */
+.cx-form .sumf-help { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.cx-form .sumf-n { flex: none; font-variant-numeric: tabular-nums; }
+.cx-form .sumf-n.near { color: var(--warn); font-weight: var(--fw-strong); }
+/* the attachments card of a decision with nothing attached is one row; its words show only while a control of the card has focus */
+.att-quiet .att-h { border-bottom: 0; }
+.att-quiet .att-b { padding: 0; }
+.att-quiet .att-e { display: none; }
+.att-quiet:focus-within .att-e { display: block; padding: 0 var(--sp-3) var(--sp-3); }
+/* phone, the answer screen: the held line under the status row; the quiet row under the options */
+.dc-held { display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-2); }
+.dc-quiet { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); }
+/* the strip takes its own line; "Add to a roadmap item" and "Copy link" share the next one */
+.dc-quiet .add-item { display: contents; }
+.dc-quiet .on-item { flex: 1 1 100%; }
+.dc-quiet .add-pop { flex: 1 1 100%; }
+/* phone bar at rest: the choice line and "Add a reason" on one row */
+.wrap.phone .dbar .choice-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; min-height: 44px; }
+.wrap.phone .dbar:has(> .choice-row) { padding-top: 0; gap: var(--sp-1); }
+.wrap.phone .dbar .choice-row .choice { flex: 1; min-width: 0; }
+.wrap.phone .dbar .reason-link { flex: none; white-space: nowrap; }
+/* the Details actions of a record page wrap inside their panel (review C8) */
+.side-h { flex-wrap: wrap; }
+.side-h .ph { flex: 1 1 100%; }

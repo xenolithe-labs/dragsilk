@@ -1,0 +1,27 @@
+# Known limits
+
+What Dragsilk does not protect you from in this version, and what to do. For bugs and missing features see [known issues](known-issues.md); for the security model see [security](security.md#known-limits).
+
+## The data home is its folder
+
+- **A data home is known by its real path.** Its database, `database.json`, `.db-volume.json` and the backup folder's owner file all name that path. The same folder under another spelling (a symbolic link; a change of case only on a disk that ignores case) is the same data home. A folder at another path is another data home, even when its files are the same bytes.
+- **A copy is refused.** A copy of the data home folder (`cp -a`, a restore beside the original, a rehearsal) is refused by every command ("this folder is a copy of it"). To make a copy a data home of its own: first give it its own `backup_dir`, `runs_inbox` and `port` in its settings file, then move its `database.json` aside and restore its export into a database of its own ([install](install.md#restore-the-records)).
+- **After each move, the first claim wins.** After `mv` of the data home, `pnpm db:adopt --moved-from <old path>` says once that the folder moved. Run it straight after each rename, before anything else, and keep no copy of the data folder that anyone may run a command in. Until it has run, a byte copy of the folder from before the move can claim the database first; once it has run, no copy of the old folder can take it, also at later renames. If a copy claimed first, the real folder is told the copy's path and the way back: in the copy, `DRAGSILK_HOME=<copy> pnpm db:adopt --undo`; then in the real folder, `pnpm db:adopt --moved-from <old path>`. That works also when the copy ran `pnpm db:up --recreate`; the real folder then runs `pnpm db:up --recreate` itself. Evidence files written into the copy while it held the database are not carried back: copy them by hand.
+- **Make no copy of a data home while you move it in.** In the move of an older installation ([docs/move-to-data-home.md](move-to-data-home.md)), a copy of the data home made between step 4 and step 6 can adopt the database first. If that happened, run `pnpm db:adopt --undo` in the copy, then step 6 again.
+- **A backup folder that already holds backups** and has no owner file is claimed by a data home only once you say so: `dragsilk backup --claim`. Nothing proves whose those backups are, so claim only your own. Whichever data home claims a folder first owns it; another one is refused while the first still exists.
+- **A new data home directly under the root of a case-sensitive drive** can get another database name once its folder exists. Make the folder before the first `pnpm db:up`; if `db:up` later names a container of the data home under another name, `pnpm db:adopt --container <that name>` is the way on.
+- **A drive that is not connected.** A data home under `/Volumes/<drive>` is "not reachable" while the drive is out: `pnpm db:adopt --moved-from` refuses it and no message advises claiming its database; connect the drive first. If the drive is gone for good, `pnpm db:adopt --moved-from <old path> --drive-gone` takes the folder as gone (the database's mark, its label or record and the password still prove the move). Only `/Volumes` is recognised as a place for drives (macOS); a `/Volumes` entry that is a link to the start-up disk counts as the start-up disk.
+
+## The database
+
+- **Never run `docker compose` by hand** on a Dragsilk project, and never with `-y` or `--yes`: if compose asks whether to recreate a volume, yes deletes the records. `pnpm db:up`, `pnpm db:down` and `pnpm start` never answer yes.
+- **Keep a copy of `.secrets/` outside the data home.** If the password file and its `.container` copy are both lost, no command can open the database. `pnpm db:up` restores the password file from its copy when the copy opens the database, and never makes a new password while a database exists for the data home. Without either file the way on is a backup of the data folder, or a restore of the export into a new data home.
+- **Do not remove a volume** before you have checked that `export/graph.jsonl` or a backup's `graph/` file holds the records. A message names a volume for removal only when its database holds no records (an empty restore database that was set up by mistake), and only after you have checked the export.
+- **Reads through GraphQL are checked at most every `db_watch_seconds`.** Every write, job, export and backup proves first that the database is this data home's. A read can be answered by a database that changed under the server for up to that many seconds.
+
+## People and agents
+
+- **Commands do not check roles.** Any caller of the local server can run any command, the lead-agent and owner ones included. The roles are rules in the agents' brief.
+- **Secret redaction does not cover notes, comments or evidence.** They are stored and shown as written ([security, L5](security.md#known-limits)): do not put a password or key in them.
+- **No command deletes one project's records.** Detaching a project stops reading it; its records stay ([install](install.md)).
+- **Queued calls belong to the folder they were saved in.** A call saved in another data folder is set aside, never sent by itself. After a move, `pnpm db:adopt --moved-from` carries the waiting calls, and `dragsilk outbox --resend` queues again the ones set aside for the folder this data home was. Nothing is dropped: `dragsilk outbox` lists every set-aside call with its reason.

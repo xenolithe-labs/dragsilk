@@ -1,0 +1,10 @@
+# Which open bugs the owner commented on (and how often): a comment is not a judgement, so a bug with an owner comment and
+# no owner severity is shown as "You commented, no severity set" (ROUND2.md section 5).
+query OwnerCommentedBugs {
+  bugs(where: { status: { eq: "open" }, comments: { some: { by: { startsWith: "owner" } } } }) {
+    id
+    commentsConnection(where: { node: { by: { startsWith: "owner" } } }) {
+      totalCount
+    }
+  }
+}

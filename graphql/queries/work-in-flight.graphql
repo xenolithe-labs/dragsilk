@@ -1,0 +1,90 @@
+# The Board: the eleven stages in order, and every slice of work with what an agent did on it.
+# The page drops work whose state is done or dropped (or archived by the rule) from the board columns.
+query WorkInFlight {
+  stages(sort: [{ position: ASC }]) {
+    id
+    title
+    position
+  }
+  works(sort: [{ updated: DESC }]) {
+    id
+    title
+    stage
+    state
+    waitingOn
+    waitingNote
+    model
+    brief
+    plan
+    next
+    claimedAt
+    updated
+    archived
+    release: inRelease {
+      id
+      title
+    }
+    builds {
+      id
+      title
+    }
+    branches {
+      id
+    }
+    worktrees {
+      id
+      path
+    }
+    workedBy {
+      id
+      model
+    }
+    checks {
+      id
+      name
+      result
+      note
+      at
+      run
+      runCommit
+      runAt
+    }
+    reviews {
+      id
+      kind
+      verdict
+      file
+      at
+    }
+    notes(sort: [{ at: DESC }]) {
+      id
+      kind
+      text
+      at
+      by
+    }
+    bugs {
+      id
+      title
+      effectiveSeverity
+      status
+    }
+    decisions {
+      id
+      title
+      status
+    }
+    comments(sort: [{ at: ASC }]) {
+      id
+      text
+      at
+      by
+    }
+    evidence(sort: [{ at: DESC }]) {
+      id
+      file
+      kind
+      title
+    }
+  }
+}

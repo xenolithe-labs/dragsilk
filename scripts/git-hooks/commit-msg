@@ -1,0 +1,15 @@
+#!/bin/sh
+# Dragsilk's commit-msg hook (installed by `pnpm hooks:install`). It runs the checker of the Dragsilk install that wrote this hook: the
+# absolute path is put in at install time. It never runs a file of the repository being committed in (that may be a stranger's code).
+# A checker that is gone (the install moved or was deleted) lets the commit through with a note.
+checker='@DRAGSILK_CHECKER@'
+# The data home of the installation that wrote this hook: its project profiles give the commit contract when DRAGSILK_HOME is not set.
+home='@DRAGSILK_HOME@'
+if [ ! -f "$checker" ]; then
+  echo "commit-msg: the checker $checker is not there (run pnpm hooks:install again); the message was not checked" >&2
+  exit 0
+fi
+command -v node >/dev/null 2>&1 || { echo "commit-msg: node is not on the PATH; the message was not checked" >&2; exit 0; }
+node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=24||(a===23&&b>=6)||(a===22&&b>=18)?0:1)' >/dev/null 2>&1 || { echo "commit-msg: node is too old to run the checker (it needs 22.18 or newer); the message was not checked" >&2; exit 0; }
+if [ -z "${DRAGSILK_HOME:-}" ]; then DRAGSILK_HOME=$home; export DRAGSILK_HOME; fi
+exec node "$checker" "$1"

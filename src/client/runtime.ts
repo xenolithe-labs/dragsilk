@@ -1,0 +1,149 @@
+// The part of the typed client that talks to the tracker (I-134). Hand written; the functions an agent calls are
+// generated into tracker.gen.ts and bound here by name. Only web-standard APIs (fetch, AbortSignal, crypto.randomUUID
+// when present): no node: imports, no process, no files, so the same code can later run in the sandbox of I-135 and
+// behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
+import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
+import { AGENT_MUTATIONS, AGENT_READS } from './agent-ops.ts';
+
+export interface ClientOptions {
+  /** Your agent name: recorded on every write (caller.by). The names "owner" and "owner, by comment" are refused. */
+  by: string;
+  /** The tracker server. Default http://127.0.0.1:4600. */
+  url?: string;
+  /** Groups this program's writes: each write's clientKey is `<run>/<n>`. Default: a random id (needs crypto.randomUUID). */
+  run?: string;
+  /** How long one call may wait, in milliseconds. Default 5000. */
+  waitMs?: number;
+  /** A fetch to use instead of the global one (a test, or a sandbox that binds its own). */
+  fetch?: typeof fetch;
+}
+
+/** The tracker understood the call and said no (BAD_INPUT, NOT_FOUND, REFUSED, TOO_LARGE, BAD_REQUEST): nothing was recorded. */
+export class TrackerRefused extends Error {
+  readonly code: string;
+  /** Writes of this client applied before this one (each write is its own transaction and stays applied). */
+  readonly applied: number;
+  constructor(code: string, message: string, applied: number) {
+    super(message);
+    this.name = 'TrackerRefused';
+    this.code = code;
+    this.applied = applied;
+  }
+}
+
+/** Nobody answered, or the tracker's database is down. Nothing is kept for later: this client has no outbox. */
+export class TrackerUnreachable extends Error {
+  readonly applied: number;
+  constructor(message: string, applied: number) {
+    super(message);
+    this.name = 'TrackerUnreachable';
+    this.applied = applied;
+  }
+}
+
+/** Something answered that was not a plain yes or no: the call may or may not have been applied. */
+export class TrackerFault extends Error {
+  readonly applied: number;
+  constructor(message: string, applied: number) {
+    super(message);
+    this.name = 'TrackerFault';
+    this.applied = applied;
+  }
+}
+
+const REFUSALS = new Set(['BAD_INPUT', 'NOT_FOUND', 'REFUSED', 'TOO_LARGE', 'BAD_REQUEST']);
+const OWNER_NAMES = new Set(['owner', 'owner, by comment']);
+
+/** The root field of a one-field document: the first name after the first `{`. */
+export const rootField = (document: string): string => /\{\s*([A-Za-z_]\w*)/.exec(document)?.[1] ?? '';
+
+const defined = (o: Record<string, unknown> | undefined): Record<string, unknown> => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined));
+
+function newRun(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (typeof c?.randomUUID !== 'function') throw new Error('this runtime has no crypto.randomUUID: pass tracker({ run: "<a unique id>" })');
+  return `run-${c.randomUUID().slice(0, 8)}`;
+}
+
+/** A function per name of the agent table. The generated tracker() gives it its type. */
+export function bind(o: ClientOptions): Record<string, unknown> {
+  const by = typeof o.by === 'string' ? o.by.trim() : '';
+  if (!by) throw new Error('tracker({ by }): say who is calling (your agent name)');
+  if (OWNER_NAMES.has(by.toLowerCase())) throw new Error(`"${by}" is the owner's name. Use your own agent name.`);
+  const base = (o.url ?? 'http://127.0.0.1:4600').replace(/\/+$/, '');
+  const run = o.run ?? newRun();
+  const waitMs = o.waitMs ?? 5000;
+  const doFetch = o.fetch ?? globalThis.fetch;
+  let n = 0;
+  let applied = 0;
+
+  async function post(query: string, variables: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+    let res: Response;
+    let text: string;
+    try {
+      res = await doFetch(`${base}/graphql`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-dragsilk': '1' },
+        body: JSON.stringify({ query, variables }),
+        redirect: 'error', // the tracker never redirects; an answer that does is not the tracker
+        ...(typeof globalThis.AbortSignal?.timeout === 'function' ? { signal: globalThis.AbortSignal.timeout(waitMs) } : {}),
+      });
+      text = await res.text();
+    } catch (e) {
+      throw new TrackerUnreachable(`the tracker at ${base} did not answer (${e instanceof Error ? e.message : String(e)})`, applied);
+    }
+    let body: unknown = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      /* not JSON: sorted by status below */
+    }
+    return { status: res.status, body };
+  }
+
+  async function write(name: string, args: Record<string, unknown> | undefined): Promise<DoneOut> {
+    const variables = defined(args);
+    const doc = mutationDocument(name, variables); // throws for an argument the mutation does not have
+    n += 1;
+    const r = await post(doc, { ...variables, caller: { by, clientKey: `${run}/${n}` } });
+    const out = classify(r.status, r.body, name);
+    if (out.kind === 'ok') {
+      applied += 1;
+      return out.done;
+    }
+    if (out.kind === 'refused') throw new TrackerRefused(out.code, out.message, applied);
+    if (out.kind === 'unreachable') throw new TrackerUnreachable(out.why, applied);
+    throw new TrackerFault(out.message, applied);
+  }
+
+  async function read(document: string, args: Record<string, unknown> | undefined, root: string | null): Promise<unknown> {
+    const r = await post(document, defined(args));
+    const o = typeof r.body === 'object' && r.body !== null ? (r.body as { data?: Record<string, unknown> | null; errors?: { message?: unknown; extensions?: { code?: unknown } }[] }) : null;
+    const first = Array.isArray(o?.errors) ? o.errors[0] : undefined;
+    const code = typeof first?.extensions?.code === 'string' ? first.extensions.code : '';
+    const message = typeof first?.message === 'string' ? first.message : `the tracker answered ${r.status}`;
+    if (r.status === 503 || code === 'DB_DOWN' || code === 'DB_AUTH') throw new TrackerUnreachable(message, applied);
+    if (first && REFUSALS.has(code)) throw new TrackerRefused(code, message, applied);
+    if (first && r.status === 400) throw new TrackerRefused('BAD_REQUEST', message, applied);
+    if (first || r.status !== 200 || !o?.data) throw new TrackerFault(message, applied);
+    return root === null ? o.data : o.data[root];
+  }
+
+  const api: Record<string, unknown> = {
+    get run() {
+      return run;
+    },
+    get applied() {
+      return applied;
+    },
+    query: (document: string, variables?: Record<string, unknown>) => {
+      if (/^\s*(mutation|subscription)\b/.test(document.replace(/#[^\n]*/g, ''))) {
+        return Promise.reject(new TrackerRefused('BAD_INPUT', 'query() is for reads; a write is one of the named functions', applied));
+      }
+      return read(document, variables, null);
+    },
+  };
+  for (const name of Object.keys(AGENT_MUTATIONS)) api[name] = (args?: Record<string, unknown>) => write(name, args);
+  for (const [name, entry] of Object.entries(AGENT_READS)) api[name] = (args?: Record<string, unknown>) => read(entry.document, args, rootField(entry.document));
+  return api;
+}

@@ -1,0 +1,22 @@
+# Round 4. Every comment, newest first, with where it was written and what else it is about:
+# variables {"limit": 100, "before": "2026-12-26T10:00:00Z" (paging), "about": "BUG-..." (written on it or also about it)}.
+# The root field `comments` is the library's own generated read; this list is `commentList`.
+query Comments($limit: Int = 100, $before: DateTime, $about: ID) {
+  commentList(limit: $limit, before: $before, about: $about) {
+    id
+    text
+    at
+    by
+    origin
+    originKind
+    originTitle
+    also {
+      id
+      kind
+      title
+      source
+      by
+      at
+    }
+  }
+}

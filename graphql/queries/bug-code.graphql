@@ -1,0 +1,60 @@
+# Round 4. What the code says about one bug: variables {"id": "BUG-20261201-title"}. Computed from git on read; never stored,
+# never changes the bug. `checking` is true while the answer is being worked out (the page shows "checking...").
+# Until the git sync is built the answer is empty with a `note` ("the tracker has no code links for this bug yet").
+query BugCode($id: ID!) {
+  bugCode(id: $id) {
+    id
+    checking
+    note
+    comparison {
+      repo
+      name
+      tip
+    }
+    firstSeenHead
+    firstSeenAt
+    bulkImport
+    linesChanged
+    changedElsewhere
+    alsoNamed
+    fixOnBranch
+    links {
+      repo
+      path
+      kind
+      nowAt
+      package
+      packageFolder
+      packageFeatures
+      confidence
+      source
+      lines
+      symbol
+      observedAt
+      state
+      fixChangedIt
+      inConfirmed
+      recheckedAt
+      fileCommits {
+        sha
+        repo
+        at
+        subject
+        type
+        work
+        bugs
+        row
+      }
+      commits {
+        sha
+        repo
+        at
+        subject
+        type
+        work
+        bugs
+        row
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+# The state of the database and of the things around it (the top bar menu: last export, last backup, bug sync).
+query Health {
+  health {
+    database
+    version
+    nodeCount
+    lastChangeAt
+    lastExportAt
+    lastBackupAt
+    backupMounted
+    bugSyncAt
+    bugSyncProblems
+    exportProblem
+    backupProblem
+    outboxPending
+    outboxRefused
+    vaultRoots
+  }
+}

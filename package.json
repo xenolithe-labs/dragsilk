@@ -1,0 +1,71 @@
+{
+  "name": "dragsilk",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": "The Dragsilk authors",
+  "type": "module",
+  "description": "A local work tracker for planning and development. One graph, one GraphQL API, one command line tool, one small web page.",
+  "bin": {
+    "dragsilk": "bin/dragsilk.ts"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "start": "node scripts/setup.ts && node src/server/server.ts",
+    "bootstrap": "node scripts/setup.ts",
+    "sample:load": "node scripts/sample.ts load",
+    "sample:remove": "node scripts/sample.ts remove",
+    "project:init": "node scripts/project-init.ts",
+    "project:rename": "node scripts/project-rename.ts",
+    "dragsilk": "node bin/dragsilk.ts",
+    "test": "vitest run --maxWorkers=4",
+    "neutral": "node scripts/neutral-check.ts",
+    "neutral:tests": "node scripts/neutral-check.ts --tests",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
+    "dev": "vite --config web/vite.config.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "typecheck:web": "tsc --noEmit -p web/tsconfig.json",
+    "db:up": "node scripts/db-up.ts",
+    "db:down": "node scripts/db-down.ts",
+    "db:adopt": "node scripts/db-adopt.ts",
+    "licences": "node scripts/licences.ts --check-notices",
+    "hooks:install": "node scripts/hooks-install.ts",
+    "secrets:scan": "node scripts/secrets-scan.ts",
+    "secrets:scan:self": "node scripts/secrets-scan.ts . --allow scripts/secrets-allow.txt --ignore web/dist --ignore dragsilk.config.json --ignore private --ignore design --ignore round3 --ignore round4 --ignore round5 --ignore walkthrough"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@neo4j/graphql": "^7.6.9",
+    "graphql": "^16.15.0",
+    "neo4j-driver": "^6.3.2",
+    "quickjs-emscripten-core": "0.32.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "yaml": "^2.8.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.5",
+    "vitest": "^4.1.12"
+  },
+  "packageManager": "pnpm@11.1.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xenolithe-labs/dragsilk.git"
+  }
+}

@@ -1,0 +1,20 @@
+# Round 4, slice 2. One research record. `readme` is the README of a repository location as plain markdown (read from git at the
+# registry commit): render it without HTML and without loading images. A web address is only a link; a vault path is shown as text.
+query ResearchPage($id: ID!) {
+  researchPage(id: $id) {
+    id
+    title
+    summary
+    date
+    state
+    origin
+    addedBy
+    supersededBy
+    notShown
+    readme
+    readmeNote
+    badAbout
+    location { kind repo path url vault vaultPath text gone }
+    about { id kind title state source by }
+  }
+}

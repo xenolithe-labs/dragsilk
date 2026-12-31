@@ -1,0 +1,41 @@
+# Round 4, slice 2. One feature: where it lives (packages, patterns and the files they reach in three reaches), its documents
+# (linked, then suggested: confirm or dismiss with setFeatureDocument), commands, agent tool, initiative, open bugs, work, research.
+query Feature($id: ID!) {
+  featurePage(id: $id) {
+    id
+    ref
+    sha
+    domain
+    description
+    status
+    edition
+    since
+    slice
+    coverage
+    package
+    noHelpPage
+    notes
+    packages { name folder note odd }
+    patterns { glob files }
+    files { pattern package shared sharedLimit sharedBy sample }
+    documents { path type source state anchor note by }
+    commands { name shared }
+    agent { state tool reason }
+    initiative { slug title record state }
+    bugs { id title detail reach }
+    work { id title detail reach }
+    commits
+    research {
+      id
+      title
+      summary
+      date
+      state
+      origin
+      link
+      source
+      supersededBy
+      location { kind repo path url vault vaultPath text gone }
+    }
+  }
+}

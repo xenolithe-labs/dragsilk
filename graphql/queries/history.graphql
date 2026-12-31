@@ -1,0 +1,24 @@
+# History: every owner change, newest first (the old "Your changes" strip is gone). Variables: $moves = true keeps only
+# moves, release changes and initiative changes (on by default when opened from the Roadmap or Initiatives); $limit; $before (an owner number, for paging).
+# Undo is offered where canUndo is true; "Move back…" / "Reopen…" where acknowledged is true.
+query History($moves: Boolean, $limit: Int, $before: Int) {
+  ownerHistory(moves: $moves, limit: $limit, before: $before) {
+    id
+    n
+    ownerN
+    at
+    action
+    summary
+    by
+    device
+    acknowledged
+    acknowledgedAt
+    undone
+    isUndo
+    isMove
+    canUndo
+    undoesOwnerN
+    targets { kind id }
+    moves { item fromRelease toRelease fromPosition toPosition fromInitiative toInitiative }
+  }
+}

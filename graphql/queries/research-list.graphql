@@ -1,0 +1,16 @@
+# Round 4, slice 2. The Research page: every research record, newest first, with everything it is about (group by `about.kind`).
+query ResearchList($about: ID, $state: String, $kind: String, $search: String, $limit: Int = 500) {
+  researchList(about: $about, state: $state, kind: $kind, search: $search, limit: $limit) {
+    id
+    title
+    summary
+    date
+    state
+    origin
+    addedBy
+    supersededBy
+    notShown
+    location { kind repo path url vault vaultPath text gone }
+    about { id kind title state source by }
+  }
+}

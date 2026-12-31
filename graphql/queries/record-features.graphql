@@ -1,0 +1,13 @@
+# Round 4, slice 2. The features a bug (BUG-...), work item, item (I-...) or initiative (P-...) touches: direct first (a pattern matches a
+# file), then the owner package, then only how many are shared ("through shared code, shared by N features").
+query RecordFeatures($id: ID!) {
+  recordFeatures(id: $id) {
+    id
+    kind
+    sharedLimit
+    shared
+    note
+    direct { id description status domain files }
+    package { id description status domain files }
+  }
+}

@@ -1,0 +1,70 @@
+# The Roadmap view: releases in order, their items in the owner's order, and what is in the way of each release.
+# `work` of a release is its derived work (the work that builds an item in it), not the stored FOR_RELEASE edge.
+# Items inside a release are sorted by the edge property `position` (the owner's drag order).
+# Archived by the rule? Use the fields `status`, `archived` and the rule in API.md ("The archive rule").
+query Roadmap {
+  releases(sort: [{ position: ASC }]) {
+    id
+    title
+    status
+    note
+    position
+    items: itemsConnection(sort: [{ edge: { position: ASC } }]) {
+      totalCount
+      edges {
+        properties {
+          position
+          since
+        }
+        node {
+          id
+          title
+          description
+          status
+          group
+          archived
+          created
+          updated
+          work {
+            id
+            title
+            stage
+            state
+          }
+          bugs {
+            id
+            title
+            effectiveSeverity
+            status
+          }
+          decisions {
+            id
+            title
+            status
+          }
+        }
+      }
+    }
+    work: derivedWork {
+      id
+      title
+      stage
+      state
+      waitingOn
+    }
+    decisions(where: { status: { eq: "open" } }) {
+      id
+      title
+    }
+    heldBy {
+      id
+      title
+      effectiveSeverity
+      severityPending
+    }
+    carriedBy {
+      id
+      reference
+    }
+  }
+}

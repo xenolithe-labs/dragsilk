@@ -1,0 +1,24 @@
+# The Initiatives tab: every initiative in tab order with its counts (dropped items left out of K), items per release,
+# work by state, open decisions on its items and the bugs that hold a release its items are in; and the items in no
+# initiative grouped by release. `dragsilk list initiatives` prints the same.
+query Initiatives {
+  initiativeBoard {
+    initiatives {
+      id
+      title
+      goal
+      status
+      position
+      counts { planned inProgress done dropped total k }
+      releases { release count }
+      workByState { state count }
+      work { id title stage state waitingOn release item }
+      openDecisions { id title status }
+      holdingBugs { id title severity status holds }
+    }
+    loose {
+      release
+      items { id title status release position workCount }
+    }
+  }
+}

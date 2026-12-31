@@ -1,0 +1,403 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "project.schema.json",
+  "title": "Project profile, format 1",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "type": "number",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    },
+    "repos": {
+      "default": [],
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Folder of the main checkout, absolute (scripts/profile-split.ts resolves a relative one against the old settings file and says so)"
+          },
+          "reference_branch": {
+            "default": "main",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "release_branches": {
+            "default": [
+              "main"
+            ],
+            "minItems": 1,
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9._/-]*(\\{version\\})?[A-Za-z0-9._/-]*$"
+            }
+          },
+          "tag_pattern": {
+            "default": "v{version}",
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 60
+          },
+          "checkouts": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "The checkout as the graph names it (main, release/1.2): today reference_checkouts[].name"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300,
+                  "description": "Relative to the repository path, as today (\".\" = the main checkout; .. allowed, resolved against path)"
+                },
+                "release": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "description": "The release the checkout holds (0.8.0); empty: none, as the old settings allowed"
+                }
+              },
+              "required": [
+                "name",
+                "path",
+                "release"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "worktrees_folder": {
+            "description": "The folder (relative to path) whose sub-folders are worktrees; absent: none are listed (discovery through git comes later)",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[A-Za-z0-9._/-]+$"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "commit": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "work_trailer": {
+          "default": "Work",
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z-]{0,30}$"
+        },
+        "issue_trailer": {
+          "default": "Bug",
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z-]{0,30}$"
+        },
+        "work_slug_pattern": {
+          "default": "^[a-z0-9][a-z0-9-]{0,99}$",
+          "type": "string",
+          "maxLength": 200
+        },
+        "issue_id_pattern": {
+          "default": "^BUG-[A-Za-z0-9-]{1,200}$",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^\\^BUG-"
+        },
+        "rule_start": {
+          "default": "all",
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "all"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "marker_file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[A-Za-z0-9._/-]+$"
+                }
+              },
+              "required": [
+                "marker_file"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "commit": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                }
+              },
+              "required": [
+                "commit"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "bugs": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "path": {
+              "default": ".dragsilk/bugs",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[A-Za-z0-9._/-]+$"
+            },
+            "areas_without_picture": {
+              "default": [],
+              "maxItems": 100,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              }
+            },
+            "require_pictures": {
+              "default": false,
+              "description": "Turns on the no-picture doctor list (open blocker or major product bugs about something on screen with no picture)",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
+        "features": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "location": {
+              "default": "repo",
+              "type": "string",
+              "enum": [
+                "repo",
+                "profile"
+              ]
+            },
+            "path": {
+              "description": "Default .dragsilk/features.json (repo) or features.json (profile)",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[A-Za-z0-9._/-]+$"
+            },
+            "generated_documents": {
+              "default": [],
+              "maxItems": 500,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "shared_file_features": {
+              "default": 8,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        },
+        "runs": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "tiers": {
+              "default": [],
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "slice",
+                      "merge",
+                      "batch",
+                      "release",
+                      "on-demand"
+                    ]
+                  },
+                  "test": {
+                    "type": "boolean"
+                  },
+                  "paths": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "level",
+                  "test"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "path_classes": {
+              "type": "object",
+              "properties": {
+                "test": {
+                  "description": "Globs of files that are tests but no tier counts (helpers, harness)",
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "baseline": {
+                  "description": "Globs of picture baselines",
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "other": {
+                  "description": "Globs of files that are neither tests nor product (notes, scratch)",
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "research": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+            },
+            "path": {
+              "default": "docs/research",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^(?!\\/)(?!.*(^|\\/)\\.\\.(\\/|$))[A-Za-z0-9._/-]+$"
+            }
+          },
+          "required": [
+            "repo"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "owed_checks": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "brief",
+          "design",
+          "design-review",
+          "build",
+          "review",
+          "fix",
+          "merged",
+          "combined-check",
+          "proof",
+          "owner-word",
+          "released"
+        ]
+      },
+      "additionalProperties": {
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "description": "Per stage, the names of the checks a work item owes before it leaves that stage. Default: none."
+    }
+  },
+  "required": [
+    "format",
+    "id"
+  ],
+  "additionalProperties": false,
+  "description": "projects/<id>/project.json in the data home. Also checked by the loader, not expressible here: id equals the folder name; repository names are unique across all profiles; every sources.*.repo names a repos[].name of this profile; at most one of each source key per installation; a repository path is absolute; the profiles folder is not inside any configured repository. issue_id_pattern starts with ^BUG-, and work_slug_pattern and issue_id_pattern are no wider than the defaults (tested against fixed samples). LATER keys (stages, vocab, brief) are refused in format 1 with 'not supported yet'. No field names code to run."
+}

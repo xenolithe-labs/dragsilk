@@ -1,0 +1,13 @@
+# Work with the release it is shown under (the derived one: the release of the item it builds, else the stored one).
+query WorkWithRelease {
+  works {
+    id
+    title
+    stage
+    state
+    waitingOn
+    inRelease { id }
+    release { id }
+    builds { id title initiative { id title } }
+  }
+}

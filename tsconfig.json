@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src",
+    "bin",
+    "examples",
+    "test",
+    "scripts/profile-split.ts",
+    "scripts/gen-schemas.ts"
+  ],
+  "exclude": [
+    "test/e2e",
+    "test/web-textfile.test.ts",
+    "test/web-researchfind.test.ts",
+    "test/web-owner-cookie.test.ts"
+  ]
+}

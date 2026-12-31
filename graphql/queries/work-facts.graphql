@@ -1,0 +1,52 @@
+# Work state from facts: for every work item what git and the tracker's log prove (merged into, commits not merged, last write by an
+# agent, last commit, idle, stale words, release tags), and the release tags that wait for the owner to close their release.
+query WorkFacts {
+  workFacts {
+    asOf
+    idleHours
+    works {
+      id
+      commits
+      lastCommitAt
+      mergedInto {
+        branch
+        at
+      }
+      mergedAt
+      unmerged
+      broughtIn
+      lastAgentWriteAt
+      idle {
+        since
+        hours
+      }
+      stale {
+        kind
+        text
+        refs {
+          id
+          what
+          at
+        }
+      }
+      tags
+      owed {
+        reason
+        by
+        at
+      }
+      autoReleased {
+        n
+        tag
+        at
+      }
+    }
+    releaseTags {
+      release
+      repo
+      tag
+      since
+      openWork
+    }
+  }
+}

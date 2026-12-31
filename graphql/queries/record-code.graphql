@@ -1,0 +1,47 @@
+# Round 4. The code of an initiative (P-001), an item (I-001) or a work item (its slug): variables {"id": "P-001"}.
+# Computed on read from the commits that carry the work's `Work:` trailer, or from the work's branch before the commit rule
+# (`fromBranch`). Empty with a `note` until the git sync is built.
+query RecordCode($id: ID!) {
+  recordCode(id: $id) {
+    id
+    kind
+    fromBranch
+    note
+    files
+    commits
+    packages {
+      name
+      folder
+      files
+      commits
+      features
+      inside
+      folders {
+        folder
+        files
+        inside
+      }
+      featureRefs {
+        id
+        description
+      }
+    }
+    expectedArea {
+      name
+      folder
+      by
+      at
+    }
+    outsideExpected
+    merges {
+      repo
+      sha
+      subject
+      mergedInto
+      work
+      by
+      at
+      reason
+    }
+  }
+}

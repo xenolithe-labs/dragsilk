@@ -1,0 +1,17 @@
+# "My order": bugs and items the owner has placed, each list sorted by `myOrder` (lowest first).
+# Merge the two lists by myOrder in the page. Unplaced ones follow in the default order (open bugs by severity, then newest; then backlog items by id).
+query MyOrder {
+  bugs(where: { myOrder: { gte: -1000000000000000 } }, sort: [{ myOrder: ASC }]) {
+    id
+    title
+    status
+    effectiveSeverity
+    myOrder
+  }
+  items(where: { myOrder: { gte: -1000000000000000 } }, sort: [{ myOrder: ASC }]) {
+    id
+    title
+    status
+    myOrder
+  }
+}

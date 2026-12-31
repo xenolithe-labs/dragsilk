@@ -1,0 +1,2037 @@
+# The tracker's data model and its only accessor.
+#
+# Node types and edge types of the graph (ISO GQL vocabulary) are declared here once; the Neo4j GraphQL Library
+# (7.x) generates the read API from them. Every generated create/update/delete is switched off: all writes go through
+# the domain mutations at the end of this file, each of which runs in ONE transaction and records a Change node, so
+# the history of the work is itself a walk in the graph.
+#
+# Rules for whoever edits this file:
+# - Relationship fields are lists (the library's 7.x rule), even where the model allows one target.
+# - Every node type has `id`, unique per node type (db/constraints.cypher). Every record node also carries the label
+#   `Record` and `uid` ("<kind>:<id>"), unique across kinds: a work slug may equal a release id.
+# - Every event is dated with a DateTime (`at`, `since`), also on the edge, so dated walks and replays work.
+
+extend schema @mutation(operations: [])
+
+# ───────────────────────── closed inputs (W176 C) ─────────────────────────
+# A mutation takes only the arguments it declares (GraphQL refuses any other), and the words that are plain names are enums.
+# The words with a hyphen (the stages, `in-progress`) cannot be GraphQL enum values: they stay String and the server refuses a
+# word that is not on its list; the lists are in the information endpoint (GET /api/info, "vocabulary"). What may be STORED is
+# src/model/model.ts.
+"A work item's state."
+enum WorkState { running waiting blocked paused queued done dropped }
+"Who a waiting work item waits on."
+enum WaitingOn { owner agent machine }
+"A bug's severity."
+enum Severity { blocker major minor unknown }
+"An initiative's status."
+enum InitiativeStatus { active paused done dropped }
+
+# ───────────────────────── the plan ─────────────────────────
+
+"""
+A project: a named body of work with its own releases (round 5, W202). For example `my-app` and `my-tools`. Records link to a project
+directly only when they are a release, an initiative, a decision, research or a bug; every other record takes its project from
+one of those (an item from its release, work from the item it builds or its stored release). Not a Record: no Change row
+targets a project, so the page's older code never meets it in a History row.
+"""
+type Project @node {
+  "A slug: my-app, my-tools. A release id is `<project>@<version>`."
+  id: ID!
+  title: String!
+  "active | archived"
+  status: String!
+  "The order in the project switch."
+  position: Int!
+  created: DateTime
+  releases: [Release!]! @relationship(type: "OF_PROJECT", direction: IN)
+  initiatives: [Initiative!]! @relationship(type: "OF_PROJECT", direction: IN)
+  decisions: [Decision!]! @relationship(type: "OF_PROJECT", direction: IN)
+  research: [Research!]! @relationship(type: "OF_PROJECT", direction: IN)
+  bugs: [Bug!]! @relationship(type: "OF_PROJECT", direction: IN)
+}
+
+"A release of a project: `my-app@1.2.0`, `my-tools@0.1.0`, and the two shelves `<project>@backlog` and `<project>@later`. The id is fixed once made (undo plans name it); `version` is the short name a page shows inside a project."
+type Release @node(labels: ["Release", "Record"]) {
+  id: ID!
+  uid: String!
+  "The short name inside the project: 0.8.0, backlog. null on a release made before projects (read it as the id)."
+  version: String
+  "What this record is, in a line (at most 240 characters): the line its neighbours show. null on a record made before round 5."
+  summary: String
+  "person | agent | rule: who wrote the summary."
+  summarySource: String
+  project: [Project!]! @relationship(type: "OF_PROJECT", direction: OUT)
+  title: String
+  "planned | in-progress | released"
+  status: String!
+  note: String
+  "Order of the releases on the Roadmap."
+  position: Float!
+  "release | shelf (`backlog` and `later` are shelves: they cannot be released, and sit after the releases). null on data from before round 3: read it as shelf for `backlog` and `later`, else release."
+  kind: String
+  items: [Item!]! @relationship(type: "IN_RELEASE", direction: IN, properties: "InRelease")
+  "The initiative groups of this release (one per initiative that has items here); `position` shares the number space of the loose items' `InRelease.position`."
+  groups: [Initiative!]! @relationship(type: "GROUP_IN", direction: IN, properties: "GroupIn")
+  "The work stored for this release at creation. Do not read it: read `derivedWork`."
+  work: [Work!]! @relationship(type: "FOR_RELEASE", direction: IN)
+  "The work that belongs to this release as every reader shows it: work that builds an item in it; work that builds no item by its stored release. Scalar fields of Work only."
+  derivedWork: [Work!]! @customResolver(requires: "id")
+  decisions: [Decision!]! @relationship(type: "CONCERNS", direction: IN)
+  "Open bugs whose severity (the owner's if set, else the repository's) is blocker or unknown in this release's checkout."
+  heldBy: [Bug!]! @relationship(type: "HOLDS", direction: IN)
+  carriedBy: [Worktree!]! @relationship(type: "CARRIES", direction: IN)
+  "Round 4: comments go on releases too."
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+}
+
+type InRelease @relationshipProperties {
+  "The owner's order of the item inside its release (for an item in an initiative the order inside its group is `InInitiative.position`)."
+  position: Float!
+  since: DateTime
+}
+
+type InInitiative @relationshipProperties {
+  "The step order of the item inside its initiative."
+  position: Float!
+  since: DateTime
+}
+
+type GroupIn @relationshipProperties {
+  "The place of the initiative's group among the release's entries (groups and loose items)."
+  position: Float!
+  since: DateTime
+}
+
+"""
+A project: a named set of items with a goal, which may span releases. Round 3. An item is in at most one initiative.
+Work joins an initiative through the item it builds; bugs through COVERS, decisions through ABOUT.
+"""
+type Initiative @node(labels: ["Initiative", "Record"]) {
+  "P-001"
+  id: ID!
+  uid: String!
+  "Unique, case-insensitive."
+  title: String!
+  goal: String
+  "active | paused | done | dropped"
+  status: String!
+  "Order on the Initiatives tab."
+  position: Float!
+  created: DateTime
+  "What this record is, in a line (at most 240 characters): the line its neighbours show. null on a record made before round 5."
+  summary: String
+  "person | agent | rule: who wrote the summary."
+  summarySource: String
+  project: [Project!]! @relationship(type: "OF_PROJECT", direction: OUT)
+  items: [Item!]! @relationship(type: "IN_INITIATIVE", direction: IN, properties: "InInitiative")
+  groupedIn: [Release!]! @relationship(type: "GROUP_IN", direction: OUT, properties: "GroupIn")
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+}
+
+"A roadmap or backlog item: something to build or do."
+type Item @node(labels: ["Item", "Record"]) {
+  id: ID!
+  uid: String!
+  title: String!
+  description: String
+  "planned | in-progress | done | dropped"
+  status: String!
+  "Kept in storage, not shown, not written by anything new (use `initiative`). Retired by an older migration."
+  group: String
+  "null = by the rule (done or dropped is archived); true / false = the owner's word."
+  archived: Boolean
+  created: DateTime
+  updated: DateTime
+  "The owner's own order across bugs and ideas (the My order tab); null = not placed."
+  myOrder: Float
+  "What this record is, in a line (at most 240 characters): the line its neighbours show. null on a record made before round 5."
+  summary: String
+  "person | agent | rule: who wrote the summary."
+  summarySource: String
+  "Why this record exists, two parts: \"Where it comes from: … Why it matters: …\" (at most 900 characters). null when nobody has said."
+  context: String
+  release: [Release!]! @relationship(type: "IN_RELEASE", direction: OUT, properties: "InRelease")
+  "At most one. Empty = in no initiative."
+  initiative: [Initiative!]! @relationship(type: "IN_INITIATIVE", direction: OUT, properties: "InInitiative")
+  work: [Work!]! @relationship(type: "BUILDS", direction: IN)
+  bugs: [Bug!]! @relationship(type: "COVERS", direction: OUT)
+  decisions: [Decision!]! @relationship(type: "ABOUT", direction: IN)
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+  queued: [Queue!]! @relationship(type: "QUEUED", direction: OUT, properties: "Queued")
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+}
+
+"The one queue of work: what the orchestrator starts next, lowest position first."
+type Queue @node {
+  id: ID!
+  entries: [Queueable!]! @relationship(type: "QUEUED", direction: IN, properties: "Queued")
+}
+
+union Queueable = Bug | Item
+
+type Queued @relationshipProperties {
+  position: Float!
+  at: DateTime
+}
+
+# ───────────────────────── work in flight ─────────────────────────
+
+"One of the eleven stages a slice passes, in order."
+type Stage @node {
+  "brief | design | design-review | build | review | fix | merged | combined-check | proof | owner-word | released"
+  id: ID!
+  title: String!
+  position: Int!
+  work: [Work!]! @relationship(type: "AT_STAGE", direction: IN, properties: "Since")
+}
+
+type Since @relationshipProperties {
+  since: DateTime
+}
+
+type Dated @relationshipProperties {
+  at: DateTime
+  "Set on the CHANGED edge of an item that a move, a close or an initiative change placed: where it was and where it is now."
+  fromRelease: String
+  toRelease: String
+  fromPosition: Float
+  toPosition: Float
+  fromInitiative: String
+  toInitiative: String
+}
+
+"A slice of work in flight."
+type Work @node(labels: ["Work", "Record"]) {
+  id: ID!
+  uid: String!
+  title: String!
+  "Same value as the AT_STAGE edge's target; both are written by the same mutation."
+  stage: String!
+  "running | waiting | blocked | paused | queued (nobody assigned) | done | dropped"
+  state: String!
+  "owner | agent | machine, when state is waiting"
+  waitingOn: String
+  waitingNote: String
+  model: String
+  brief: String
+  plan: String
+  next: String
+  claimedAt: DateTime
+  updated: DateTime
+  archived: Boolean
+  "What this record is, in a line (at most 240 characters): the line its neighbours show. null on a record made before round 5."
+  summary: String
+  "person | agent | rule: who wrote the summary."
+  summarySource: String
+  "Why this record exists, two parts: \"Where it comes from: … Why it matters: …\" (at most 900 characters). null when nobody has said."
+  context: String
+  atStage: [Stage!]! @relationship(type: "AT_STAGE", direction: OUT, properties: "Since")
+  "The release stored at creation. Do not read it to know where the work belongs: read `inRelease`."
+  release: [Release!]! @relationship(type: "FOR_RELEASE", direction: OUT)
+  "The work's release as every reader shows it: the release of the item it builds; when it builds no item, the stored one."
+  inRelease: [Release!]! @customResolver(requires: "id")
+  builds: [Item!]! @relationship(type: "BUILDS", direction: OUT)
+  branches: [Branch!]! @relationship(type: "ON_BRANCH", direction: OUT)
+  worktrees: [Worktree!]! @relationship(type: "IN_WORKTREE", direction: OUT)
+  workedBy: [Agent!]! @relationship(type: "WORKED_BY", direction: OUT, properties: "Since")
+  checks: [Check!]! @relationship(type: "RAN_FOR", direction: IN)
+  reviews: [Review!]! @relationship(type: "REVIEWED", direction: IN)
+  "Reports, deviations for the owner and log lines, each dated."
+  notes: [Note!]! @relationship(type: "NOTE_ON", direction: IN)
+  bugs: [Bug!]! @relationship(type: "FOUND_BY", direction: IN)
+  decisions: [Decision!]! @relationship(type: "ABOUT", direction: IN)
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+  "Whose turn it is while the work is typed `waiting` on the owner (derived from comments on it and on the open decisions about it): null otherwise. `waitingOn` stays what was typed."
+  turn: Turn @customResolver(requires: "id")
+  "The typed `waitingOn`, moved by `turn` when the work waits on the owner: `agent` after an owner comment, `owner` again after an agent's reply. null unless the state is waiting."
+  effectiveWaitingOn: String @customResolver(requires: "id state waitingOn")
+}
+
+"A check an agent ran, or did not run, for a slice. One node per (work, name); its history is in the Change nodes."
+type Check @node {
+  id: ID!
+  name: String!
+  "pass | fail | not-run"
+  result: String!
+  note: String
+  at: DateTime
+  "The run that proves it (`machine/run_id`), set by `proveCheck`. The proof is current only while `runAt` equals `at`: a later plain `recordCheck` of the same name leaves the check claimed, not proved."
+  run: String
+  "The run's commit when the check was recorded."
+  runCommit: String
+  runAt: DateTime
+  work: [Work!]! @relationship(type: "RAN_FOR", direction: OUT)
+}
+
+type Review @node {
+  id: ID!
+  "design | security | code | walkthrough"
+  kind: String!
+  verdict: String!
+  file: String
+  at: DateTime
+  work: [Work!]! @relationship(type: "REVIEWED", direction: OUT)
+}
+
+type Note @node {
+  id: ID!
+  "report | deviation | log"
+  kind: String!
+  text: String!
+  at: DateTime
+  by: String
+  work: [Work!]! @relationship(type: "NOTE_ON", direction: OUT)
+}
+
+type Agent @node {
+  "The agent's own id or name; `main orchestrator` for the orchestrator."
+  id: ID!
+  model: String
+  works: [Work!]! @relationship(type: "WORKED_BY", direction: IN, properties: "Since")
+  changes: [Change!]! @relationship(type: "MADE_BY", direction: IN, properties: "Dated")
+}
+
+"The owner. One node."
+type Owner @node {
+  id: ID!
+  changes: [Change!]! @relationship(type: "MADE_BY", direction: IN, properties: "Dated")
+}
+
+union Actor = Agent | Owner
+
+type Branch @node {
+  "The branch name."
+  id: ID!
+  work: [Work!]! @relationship(type: "ON_BRANCH", direction: IN)
+  checkedOutIn: [Worktree!]! @relationship(type: "CHECKS_OUT", direction: IN)
+}
+
+"A checkout of a repository on this machine: the main checkout or a git worktree."
+type Worktree @node {
+  "The worktree's folder name; `main` for the main checkout."
+  id: ID!
+  path: String
+  "True for the checkouts that decide a bug's state (integrate/0.7.1, integrate/0.8.0, main)."
+  reference: Boolean!
+  branch: [Branch!]! @relationship(type: "CHECKS_OUT", direction: OUT)
+  carries: [Release!]! @relationship(type: "CARRIES", direction: OUT)
+  work: [Work!]! @relationship(type: "IN_WORKTREE", direction: IN)
+  bugs: [Bug!]! @relationship(type: "SEEN_IN", direction: IN, properties: "SeenIn")
+}
+
+# ───────────────────────── bugs ─────────────────────────
+
+"""
+A bug. Its text and its severity in the repository are a copy of the bug file in `docs/bugs/` of the repository (the
+release bar reads the file; the tracker never writes it). The owner's judgement lives here.
+"""
+type Bug @node(labels: ["Bug", "Record"]) {
+  id: ID!
+  uid: String!
+  title: String!
+  "As the deciding checkout's file says: blocker | major | minor | unknown"
+  severity: String!
+  "open | fixed | wontfix"
+  status: String!
+  kind: String
+  area: String
+  found: String
+  source: String
+  fixedIn: String
+  "The markdown of the bug file."
+  text: String
+  "Absolute path of the file the row was read from."
+  path: String
+  ownerSeverity: String
+  ownerReason: String
+  ownerSeverityAt: DateTime
+  "The owner's severity if set, else the repository's. Stored so that looks and filters in the repository can read it."
+  effectiveSeverity: String!
+  "True while the owner's severity differs from the repository's."
+  severityPending: Boolean!
+  myOrder: Float
+  syncedAt: DateTime
+  "True when no checkout holds the file any more."
+  gone: Boolean
+  project: [Project!]! @relationship(type: "OF_PROJECT", direction: OUT)
+  "Round 4: the commit a worktree was at when sync first saw the bug file there (never changes). null until the git sync has seen it."
+  firstSeenHead: String
+  firstSeenAt: DateTime
+  "Round 4: pictures of the bug (evidence that shows it) with their role; computed on read. Empty until slice 1 part 2."
+  pictures: [BugPicture!]! @customResolver(requires: "id")
+  "Round 4: the first `before` picture (for the card), or null."
+  thumbnail: BugPicture @customResolver(requires: "id")
+  "Round 4: the card marker of the code check: changed | elsewhere | checking | null (nothing to say). Never a status."
+  codeMarker: String @customResolver(requires: "id")
+  "The reference checkouts that hold it with their own state; other checkouts only when no reference checkout has it."
+  seenIn: [Worktree!]! @relationship(type: "SEEN_IN", direction: OUT, properties: "SeenIn")
+  holds: [Release!]! @relationship(type: "HOLDS", direction: OUT)
+  foundBy: [Work!]! @relationship(type: "FOUND_BY", direction: OUT)
+  coveredBy: [Item!]! @relationship(type: "COVERS", direction: IN)
+  decisions: [Decision!]! @relationship(type: "ABOUT", direction: IN)
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+  queued: [Queue!]! @relationship(type: "QUEUED", direction: OUT, properties: "Queued")
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+}
+
+type SeenIn @relationshipProperties {
+  severity: String!
+  status: String!
+  at: DateTime
+}
+
+# ───────────────────────── decisions ─────────────────────────
+
+"A question for the owner."
+type Decision @node(labels: ["Decision", "Record"]) {
+  "W140"
+  id: ID!
+  uid: String!
+  title: String!
+  "open | answered"
+  status: String!
+  context: String
+  "The chosen option's key, or empty with an answer in own words in answerNote."
+  answer: String
+  answerNote: String
+  answeredAt: DateTime
+  "The D-number once the orchestrator logged it."
+  d: String
+  archived: Boolean
+  "Earlier wordings, options and answers, dated (kept when a decision is edited or reopened)."
+  history: String
+  "Changes of the recommended option while the decision was open (JSON list, oldest first: from, to, at, by, why). null when it never changed. See `recommendDecision`."
+  recChanges: String
+  created: DateTime
+  "What this record is, in a line (at most 240 characters): the line its neighbours show. null on a record made before round 5."
+  summary: String
+  "person | agent | rule: who wrote the summary."
+  summarySource: String
+  project: [Project!]! @relationship(type: "OF_PROJECT", direction: OUT)
+  options: [Option!]! @relationship(type: "OF", direction: IN)
+  recommends: [Option!]! @relationship(type: "RECOMMENDS", direction: OUT)
+  answeredWith: [Option!]! @relationship(type: "ANSWERED_WITH", direction: OUT, properties: "Dated")
+  concerns: [Release!]! @relationship(type: "CONCERNS", direction: OUT)
+  about: [Subject!]! @relationship(type: "ABOUT", direction: OUT)
+  comments: [Comment!]! @relationship(type: "COMMENT_ON", direction: IN)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+  "Whose turn it is while the decision is open (derived from its comments, never stored): null once answered. See `Turn`."
+  turn: Turn @customResolver(requires: "id")
+}
+
+union Subject = Work | Item | Bug
+
+"One lettered choice of a decision."
+type Option @node(labels: ["Option", "Record"]) {
+  "W140/a"
+  id: ID!
+  uid: String!
+  key: String!
+  text: String!
+  position: Int!
+  decision: [Decision!]! @relationship(type: "OF", direction: OUT)
+  evidence: [Evidence!]! @relationship(type: "SHOWS", direction: IN)
+}
+
+# ───────────────────────── evidence and talk ─────────────────────────
+
+"A research note (R-001): only so a change (addResearch, researchAlso, ...) can point at it. The page reads research through researchAbout, researchList and researchPage."
+type Research @node(labels: ["Research", "Record"]) {
+  id: ID!
+  uid: String!
+  title: String
+  project: [Project!]! @relationship(type: "OF_PROJECT", direction: OUT)
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+}
+
+"A picture, a recording or a report. The file itself is on disk in data/evidence/files; this is its record."
+type Evidence @node(labels: ["Evidence", "Record"]) {
+  "E-0033"
+  id: ID!
+  uid: String!
+  file: String!
+  "picture | video | report | other"
+  kind: String!
+  title: String
+  bytes: Int
+  at: DateTime
+  addedBy: String
+  shows: [Shown!]! @relationship(type: "SHOWS", direction: OUT)
+  changes: [Change!]! @relationship(type: "CHANGED", direction: IN, properties: "Dated")
+}
+
+union Shown = Work | Item | Bug | Decision | Option | Release | Initiative
+
+type Comment @node {
+  id: ID!
+  text: String!
+  at: DateTime!
+  by: String!
+  "true for an entry the tracker wrote on an agent's behalf (a recommendation change): it is shown in the thread but never counts as a reply in the turn logic."
+  system: Boolean
+  on: [Commented!]! @relationship(type: "COMMENT_ON", direction: OUT)
+  "Round 4: the other records this comment is also about (from ids in its text, or added by a person). Empty until slice 1 part 2."
+  also: [AlsoAbout!]! @customResolver(requires: "id")
+}
+
+union Commented = Work | Item | Bug | Decision | Initiative | Release
+
+# ───────────────────────── round 4: code in the graph (answers are computed from git on read) ─────────────────────────
+
+"A picture of a bug. `role`: before (what was seen) | after (on the fix) | null."
+type BugPicture {
+  "E-0033"
+  id: ID!
+  file: String!
+  title: String
+  role: String
+  at: DateTime
+}
+
+"A record a comment is also about."
+type AlsoAbout {
+  id: ID!
+  "bug | item | initiative | work | release | decision"
+  kind: String!
+  title: String
+  "text (made from an id in the comment's text) | person"
+  source: String!
+  by: String
+  at: DateTime
+}
+
+"One comment in the list of all comments: where it was written (`origin`) and what else it is about."
+type CommentRow {
+  id: ID!
+  text: String!
+  at: DateTime!
+  by: String!
+  origin: ID!
+  "bug | item | initiative | work | release | decision"
+  originKind: String!
+  originTitle: String
+  also: [AlsoAbout!]!
+}
+
+"The branch a bug's code is compared with (`code_reference` in the settings, or the holding release's branch)."
+type CodeBranch {
+  repo: String!
+  name: String!
+  tip: String
+}
+
+"One commit in a code check. `row`: landed-after (after the bug was logged) | already-on-branch (not in the tree where the bug was seen) | the-fix."
+type CodeCommit {
+  sha: String!
+  repo: String!
+  at: DateTime
+  subject: String!
+  type: String
+  work: String
+  bugs: [String!]!
+  row: String!
+}
+
+"A bug's link to one file, with the answer of the check."
+type CodeLink {
+  repo: String!
+  "As written in the bug or by the person."
+  path: String!
+  "code | document | test: what the path is. A document or test that only the bug's text names is not a link (see alsoNamed)."
+  kind: String!
+  "Where the file is now when it moved or was renamed (\"was <path>\" is `path`); null = the same path."
+  nowAt: String
+  "The package (a package.json name, or a Cargo crate name) the file lies in, found from the packages of the registry import (the root app and the Rust crates count); null = not in a package."
+  package: String
+  "The package's folder (`packages/ui`, `src-tauri`, `src`), or null."
+  packageFolder: String
+  "How many features that package owns (the \"N features\" of its group), or null when the file is in no package."
+  packageFeatures: Int
+  "suspected | confirmed"
+  confidence: String!
+  "bug-text | fix | agent | owner"
+  source: String!
+  "120-140, or null"
+  lines: String
+  symbol: String
+  observedAt: String
+  "current | lines-changed | changed-elsewhere | lines-removed | deleted | moved | unchecked"
+  state: String!
+  "The fix of this bug changed this file (a suspected link the fix touched)."
+  fixChangedIt: Boolean!
+  "Round 4 fix round G1: this file is in the Confirmed list (a link with confidence confirmed has this path). \"It is listed under Confirmed too\" is true only when this is true."
+  inConfirmed: Boolean!
+  recheckedAt: String
+  "The commits that changed this file but not the lines the link names (\"the file changed elsewhere: N commits\"); empty when the link names no lines."
+  fileCommits: [CodeCommit!]!
+  commits: [CodeCommit!]!
+}
+
+"What the code says about a bug. Computed on read, never stored, never changes the bug."
+type BugCode {
+  id: ID!
+  "True while the answer is still being worked out (the page shows \"checking...\")."
+  checking: Boolean!
+  comparison: CodeBranch
+  "Why there is nothing to show, in words (\"the tracker has no code links for this bug yet\")."
+  note: String
+  firstSeenHead: String
+  firstSeenAt: DateTime
+  "The bug file was added in a bulk import commit: the bug may be older."
+  bulkImport: Boolean!
+  linesChanged: Int!
+  changedElsewhere: Int!
+  links: [CodeLink!]!
+  "Documents and tests the bug's text names (paths): listed, never checked, never counted in the suspected list or the banner."
+  alsoNamed: [String!]!
+  "The fix commit is on the comparison branch (a sentence), or null."
+  fixOnBranch: String
+}
+
+"Files, commits and packages of an initiative, an item or a work item."
+type CodePackage {
+  "null = not in a package"
+  name: String
+  folder: String
+  files: Int!
+  commits: Int!
+  "Round 4 fix round G7: how many features the package owns (0 for \"not in a package\")."
+  features: Int!
+  "Round 4 fix round D1: inside the expected area? ONE rule for the row and for `outsideExpected`; null when no area is set."
+  inside: Boolean
+  "For \"not in a package\" only: its files by top folder of the repository, each judged by the same rule (empty for a package)."
+  folders: [CodeFolder!]!
+  "Round 4 fix round D4: the features the package owns (id and a cut description), so its row opens to name them."
+  featureRefs: [CodeFeature!]!
+}
+
+type CodeFeature {
+  id: ID!
+  description: String!
+}
+
+type CodeFolder {
+  folder: String!
+  files: Int!
+  inside: Boolean
+}
+
+type ExpectedArea {
+  name: String!
+  "true = a folder path, false = a package name"
+  folder: Boolean!
+  by: String
+  at: DateTime
+}
+
+type RecordCode {
+  id: ID!
+  "initiative | item | work | bug"
+  kind: String!
+  "The files come from the work's branch (before the commit rule), computed on read."
+  fromBranch: Boolean!
+  note: String
+  files: Int!
+  commits: Int!
+  packages: [CodePackage!]!
+  expectedArea: [ExpectedArea!]!
+  "Packages touched that are outside the expected area."
+  outsideExpected: [String!]!
+  "Merges linked to this work (or to the work of this item or initiative) by hand with `linkMerge`."
+  merges: [HandMerge!]!
+}
+
+"A merge commit linked to a work item by hand (`dragsilk link-merge`): not from a `Work:` line."
+type HandMerge {
+  repo: String!
+  sha: String!
+  "The commit's subject, or null while the cache does not hold the commit."
+  subject: String
+  "The branches it was merged into, from the cache."
+  mergedInto: [String!]!
+  work: String!
+  by: String!
+  "When it was linked."
+  at: DateTime
+  reason: String!
+}
+
+"""
+Whose turn it is on a record that waits on the owner, derived from its comments (item comment-turns): the latest comment decides. A comment by the owner
+(the name `owner` or `owner, by comment`, the same rule as the feed) hands the turn to the agent; a comment by an agent hands it back; no comment: the owner.
+An answered decision has no turn.
+"""
+type Turn {
+  "owner | agent: who has to act next."
+  who: String!
+  "no-comment | typed | owner-comment | agent-reply | decision-answered"
+  cause: String!
+  "When the turn passed to `who` (the latest comment, or when the question was asked, reopened or the work was set to waiting). null when no date is known."
+  since: String
+  "The comment that caused it (CM-123), or null."
+  commentId: String
+  "Who wrote that comment."
+  by: String
+  "Cause decision-answered: the W-numbers whose answer made the next step the agent's (`since` is the latest answer). Empty otherwise."
+  answeredIds: [String!]!
+}
+
+type TurnRow {
+  id: ID!
+  "decision | work | bug"
+  kind: String!
+  who: String!
+  cause: String!
+  since: String
+  commentId: String
+  by: String
+  "Work only: the typed waitingOn the derived value sits on."
+  typedWaitingOn: String
+  "Cause decision-answered: the W-numbers whose answer moved the turn. Empty otherwise."
+  answeredIds: [String!]!
+}
+
+type TurnsOut {
+  asOf: String!
+  "The setting `owner_comment_reply_hours`."
+  replyHours: Int!
+  rows: [TurnRow!]!
+}
+
+"Work state from facts (item I-087): what git and the tracker's own log prove about every work item, from one read. Nothing here is typed by anybody."
+type WorkFactsOut {
+  asOf: String!
+  "The setting `work_idle_hours`."
+  idleHours: Int!
+  works: [WorkFacts!]!
+  "Release tags that exist while the release record is not closed."
+  releaseTags: [ReleaseTagFact!]!
+}
+
+type WorkFacts {
+  id: String!
+  "Commits that name the work: a `Work:` line, a merge recorded for it, a merge linked by hand."
+  commits: Int!
+  lastCommitAt: String
+  "The release or integration branches it was merged into, with the first merge date of each."
+  mergedInto: [MergedInto!]!
+  mergedAt: String
+  "Commits of it that no release or integration branch holds."
+  unmerged: Int!
+  "Commits no release or integration branch holds, older than a merge of the same work in the same repository: counted as brought in, shown on their own."
+  broughtIn: Int!
+  "The last claim, stage, note, check, review, bug, evidence or handback by an agent."
+  lastAgentWriteAt: String
+  "Set when the work is open (running, or waiting on an agent), nobody wrote and nobody committed for longer than `idleHours`."
+  idle: IdleFact
+  "Notes that name a decision that was answered, or an item or work item that is done, since the note was written."
+  stale: [StaleWord!]!
+  "The release tags (`repo:tag`) that hold every commit that names the work."
+  tags: [String!]!
+  "The part of `tags` the sync releases from: no prerelease tag, and the tag's version is the version of the work's own release."
+  releasable: [String!]!
+  "\"More is owed on this work\" (a judgement), while no newer commit names the work."
+  owed: OwedFact
+  "The sync set the work to released from a tag and nobody undid it: the change number for `undoAgentChange`."
+  autoReleased: AutoReleasedFact
+}
+
+type AutoReleasedFact {
+  n: Int!
+  tag: String!
+  at: String!
+}
+
+type MergedInto {
+  branch: String!
+  at: String
+}
+
+type IdleFact {
+  since: String!
+  hours: Float!
+}
+
+type StaleWord {
+  "next | waiting"
+  kind: String!
+  refs: [StaleRef!]!
+  "names W140, answered 24 Dec"
+  text: String!
+}
+
+type StaleRef {
+  id: String!
+  "answered | done"
+  what: String!
+  at: String
+}
+
+type OwedFact {
+  reason: String!
+  by: String!
+  at: String!
+}
+
+type ReleaseTagFact {
+  release: String!
+  repo: String!
+  tag: String!
+  since: String
+  openWork: Int!
+}
+
+type DoctorLine {
+  "The record the line is about (a bug, a work slug, a sha), if any."
+  id: String
+  text: String!
+  "The one command that clears it."
+  command: String
+  "Round 4 fix round B2: set only when the command creates a work item (`dragsilk new work …`): the inputs of that same command, so the page offers it as one button. Nothing is created from commit text."
+  createWork: DoctorCreateWork
+}
+
+type DoctorCreateWork {
+  id: String!
+  title: String!
+  release: String!
+  summary: String!
+}
+
+"One list of `dragsilk doctor`. `information` lists never change the exit code."
+type DoctorList {
+  key: String!
+  title: String!
+  information: Boolean!
+  "The list cannot fire before the commit rule starts in the repository: the page says so instead of a green none."
+  beforeRule: Boolean!
+  "Round 4 fix round D2: why the list exists and what clearing it does, in words."
+  why: String!
+  count: Int!
+  lines: [DoctorLine!]!
+}
+
+type Doctor {
+  "0 nothing to act on, 5 something is listed (`dragsilk doctor` exits with this)."
+  exitCode: Int!
+  total: Int!
+  "The structure-start commit, or null when no repository has one."
+  ruleStart: String
+  "Round 4 fix round B1: commits the rule does not cover (a branch forked before the start, merged in after it). Not violations; never in `total`."
+  beforeRuleCommits: Int!
+  "The first 200 of them: `id` the short sha, `text` the sha and subject."
+  beforeRuleSample: [DoctorLine!]!
+  lists: [DoctorList!]!
+}
+
+# ───────────────────────── history ─────────────────────────
+
+# ── Round 4, slice 2: features, domains, documents and research (computed on read; no @node: the registry cache is not a library type) ──
+
+"A feature as one row of the Features view."
+type ReachCounts {
+  direct: Int!
+  ownerPackage: Int!
+  shared: Int!
+}
+
+type FeatureRow {
+  id: ID!
+  "The registry's `area`, as written."
+  domain: String!
+  description: String!
+  "planned | in-progress | shipped"
+  status: String!
+  "community | pro"
+  edition: String!
+  since: String
+  slice: String
+  "The registry's initiative slug (text), or null."
+  initiative: String
+  "The tracker initiative (P-…) this slug is mapped to, or null."
+  initiativeRecord: ID
+  "confirmed | suggested | unmapped | none"
+  initiativeState: String!
+  "The registry's `package` text, as written."
+  package: String!
+  "Open bugs that reach this feature DIRECTLY (a file its own exercisedBy patterns match; the same number as bugReach.direct). Reach through the owner package or shared code is bugReach, never added here."
+  openBugs: Int!
+  "Work in flight that changed such files (the same number as workReach.direct)."
+  work: Int!
+  "Open bugs by reach: direct (a pattern), owner package, shared (a file matched by more than the shared limit of features). One bug counts once, at its best reach."
+  bugReach: ReachCounts!
+  "Work in flight by reach, the same three numbers."
+  workReach: ReachCounts!
+  "Linked documents (every kind)."
+  documents: Int!
+  "No linked help page."
+  noHelpPage: Boolean!
+  "Its exercisedBy patterns match no file."
+  patternNoFiles: Boolean!
+  "built | owed | never | null: what an agent can do with it."
+  agent: String
+}
+
+type FeatureDomainRow {
+  name: String!
+  features: Int!
+  shipped: Int!
+  inProgress: Int!
+  planned: Int!
+  "DISTINCT open bugs that reach any row of this domain directly (never the sum of the rows)."
+  openBugs: Int!
+  "DISTINCT work in flight that reaches any row directly."
+  work: Int!
+  rows: [FeatureRow!]!
+}
+
+type FeaturesView {
+  "The branch and commit the registry was read at (null before the first import)."
+  ref: String
+  sha: String
+  "ts | json | none"
+  source: String!
+  total: Int!
+  shown: Int!
+  "DISTINCT open bugs that reach any shown feature directly: never above the number of open bugs."
+  openBugs: Int!
+  work: Int!
+  domains: [FeatureDomainRow!]!
+  note: String
+}
+
+type FeatureDocument {
+  path: String!
+  "help | architecture | initiative-plan | board | decision | other"
+  type: String!
+  "docs-field | initiative | registry-documents | text | person"
+  source: String!
+  "linked | suggested"
+  state: String!
+  anchor: String
+  note: String
+  by: String
+}
+
+type FeaturePackage {
+  name: String!
+  folder: String
+  note: String
+  "The registry's text names this part and it is no package name and no folder."
+  odd: Boolean!
+}
+
+type FeaturePattern {
+  glob: String!
+  files: Int!
+}
+
+type FeatureFiles {
+  pattern: Int!
+  package: Int!
+  shared: Int!
+  "A file is shared when the patterns of more than this many features match it (setting shared_file_features)."
+  sharedLimit: Int!
+  sharedBy: Int!
+  "Up to 200 paths: pattern first, then package, then shared."
+  sample: [String!]!
+}
+
+type FeatureCommand {
+  name: String!
+  shared: Boolean!
+}
+
+type FeatureAgent {
+  "built | owed | never | null"
+  state: String
+  tool: String
+  reason: String
+}
+
+type FeatureInitiative {
+  slug: String
+  title: String
+  record: ID
+  "confirmed | suggested | unmapped | none"
+  state: String!
+}
+
+type FeatureTouch {
+  id: ID!
+  title: String!
+  detail: String!
+  reach: String!
+}
+
+type FeaturePage {
+  id: ID!
+  ref: String!
+  sha: String!
+  domain: String!
+  description: String!
+  status: String!
+  edition: String!
+  since: String
+  slice: String
+  coverage: String
+  package: String!
+  packages: [FeaturePackage!]!
+  patterns: [FeaturePattern!]!
+  files: FeatureFiles!
+  documents: [FeatureDocument!]!
+  commands: [FeatureCommand!]!
+  agent: FeatureAgent!
+  initiative: FeatureInitiative!
+  bugs: [FeatureTouch!]!
+  work: [FeatureTouch!]!
+  commits: Int!
+  research: [ResearchRow!]!
+  noHelpPage: Boolean!
+  notes: [String!]!
+}
+
+type FeatureRef {
+  id: ID!
+  description: String!
+  status: String!
+  domain: String!
+  "Files of the record that reach this feature."
+  files: Int!
+}
+
+"The features a bug, work item, item or initiative touches: direct (a pattern matches a file), then the owner package, then only a count of the shared ones."
+type RecordFeatures {
+  id: ID!
+  kind: String!
+  direct: [FeatureRef!]!
+  package: [FeatureRef!]!
+  shared: Int!
+  sharedLimit: Int!
+  note: String
+}
+
+type ResearchLocation {
+  "repo | web | vault"
+  kind: String!
+  repo: String
+  path: String
+  url: String
+  vault: String
+  vaultPath: String
+  "How to show it: repo:path, the web address, or vault:<root>/<path> (never an absolute path)."
+  text: String!
+  "A repository location that is not at the reference tip any more."
+  gone: Boolean!
+}
+
+type ResearchAbout {
+  id: ID!
+  "bug | item | initiative | work | release | decision | feature | domain"
+  kind: String!
+  title: String!
+  "linked | suggested"
+  state: String!
+  "readme | text | person"
+  source: String!
+  by: String
+}
+
+type ResearchRow {
+  id: ID!
+  title: String!
+  summary: String!
+  date: String
+  "current | superseded"
+  state: String!
+  location: ResearchLocation!
+  addedBy: String!
+  "import | person"
+  origin: String!
+  at: DateTime
+  "How it is about the record asked about: linked | suggested."
+  link: String!
+  "readme | text | person | import"
+  source: String!
+  by: String
+  supersededBy: ID
+  "Set by the import when the README is not shown (it looks like it holds a secret, its name is on the deny list, or it is not a plain text file): one plain sentence, never text of the file. Then the title is the topic name and the summary is empty."
+  notShown: String
+  "Everything it is about (filled in the list and the page)."
+  about: [ResearchAbout!]!
+}
+
+type ResearchCheckRow {
+  repo: String!
+  path: String!
+  "shown | withheld | denied | not a regular file | unreadable | not checked"
+  verdict: String!
+  "The rule that fired (a rule of the secret net, or deny-list, path, binary, too-large, git, limit); null for shown and for not a regular file. limit = not checked: one call reads at most research_check_max_files files and research_check_max_mb MB."
+  rule: String
+  "The line of the first hit of the net; null otherwise."
+  line: Int
+}
+
+type ResearchPage {
+  id: ID!
+  title: String!
+  summary: String!
+  date: String
+  state: String!
+  location: ResearchLocation!
+  addedBy: String!
+  origin: String!
+  supersededBy: ID
+  "As on ResearchRow."
+  notShown: String
+  about: [ResearchAbout!]!
+  "The README of a repository location, read from git at the registry commit, as plain markdown (null for a web address or a vault path)."
+  readme: String
+  "One plain sentence when a repository location shows no text: it is not readable (outside the research folder, not a plain text file) or its text looks like it holds a secret and is withheld whole. Null otherwise."
+  readmeNote: String
+  "Front matter ids that match nothing (also a doctor line)."
+  badAbout: [String!]!
+}
+
+type InitiativeMapRow {
+  slug: String!
+  title: String!
+  status: String!
+  "The tracker initiative this slug is (or is suggested to be), or null."
+  record: ID
+  recordTitle: String
+  "confirmed | suggested | unmapped"
+  state: String!
+}
+
+"""
+One thing that happened: an owner change in the page, an agent's `dragsilk` command, a bug sync that changed a bug, the
+import. Changes are chained by NEXT in the order they happened and point at what they changed, so the history of any
+record, and of the whole project, is a path.
+"""
+type Change @node {
+  "C-000017"
+  id: ID!
+  "Position in the one sequence of all changes."
+  n: Int!
+  "owner | agent | sync | import"
+  kind: String!
+  "For owner changes: the number `dragsilk feed` shows and `dragsilk ack` takes."
+  ownerN: Int
+  at: DateTime!
+  "The mutation's name in the old dotted form: bug.severity, queue.add, work.stage, work.check …"
+  action: String!
+  "One sentence in plain words."
+  summary: String!
+  from: String
+  to: String
+  by: String!
+  "Owner changes: when the orchestrator picked it up; null = not picked up yet."
+  pickedUpAt: DateTime
+  pickedUpBy: String
+  pickedUpNote: String
+  undone: Boolean
+  "The caller's key for this call: a replayed call from the outbox is applied once."
+  clientKey: String
+  "The name of the paired phone or other device the change was made from (set by the server from the device's cookie, never by the client); null = made on the computer, by an agent, or by the sync."
+  device: String
+  changed: [Changed!]! @relationship(type: "CHANGED", direction: OUT, properties: "Dated")
+  madeBy: [Actor!]! @relationship(type: "MADE_BY", direction: OUT, properties: "Dated")
+  next: [Change!]! @relationship(type: "NEXT", direction: OUT)
+  previous: [Change!]! @relationship(type: "NEXT", direction: IN)
+  undoes: [Change!]! @relationship(type: "UNDOES", direction: OUT)
+}
+
+union Changed = Release | Item | Work | Bug | Decision | Option | Evidence | Queue | Initiative | Research
+
+# ───────────────────────── answers of the domain operations ─────────────────────────
+
+type Done {
+  ok: Boolean!
+  "The record's id (a new one for a created record)."
+  id: ID
+  "The change that recorded it; null when nothing changed."
+  change: ChangeRef
+  message: String
+}
+
+type ChangeRef {
+  id: ID!
+  n: Int!
+  ownerN: Int
+  summary: String!
+}
+
+type Health {
+  database: Boolean!
+  version: String
+  nodeCount: Int
+  lastChangeAt: DateTime
+  lastExportAt: DateTime
+  lastBackupAt: DateTime
+  backupMounted: Boolean
+  bugSyncAt: DateTime
+  bugSyncProblems: [String!]!
+  "Why the last export or its git commit failed (null = fine)."
+  exportProblem: String
+  "Why the last backup failed (null = fine or never run)."
+  backupProblem: String
+  "Calls from `dragsilk` that wait in the outbox because the tracker was not reachable."
+  outboxPending: Int!
+  "Calls the tracker refused when they were replayed from the outbox (outbox/refused.jsonl)."
+  outboxRefused: Int!
+  "Round 4 fix round D3: the names (never the folders) of the vault roots in the settings (`vault_roots`), for the Add research dialog."
+  vaultRoots: [String!]!
+}
+
+input OptionInput {
+  key: String!
+  text: String!
+}
+
+"What the dialog saw: this item was in this release. A bulk change refuses with \"Changed since you opened this. Look again.\" when it no longer is."
+input ExpectInput {
+  id: ID!
+  release: ID!
+}
+
+input CloseMoveInput {
+  id: ID!
+  release: ID!
+}
+
+input CheckoutStateInput {
+  worktree: String!
+  severity: String!
+  status: String!
+}
+
+input BugFileInput {
+  id: ID!
+  title: String!
+  severity: String!
+  status: String!
+  kind: String
+  area: String
+  found: String
+  source: String
+  fixedIn: String
+  text: String
+  path: String
+  seenIn: [CheckoutStateInput!]!
+}
+
+input WorktreeInput {
+  id: ID!
+  path: String
+  reference: Boolean!
+  branch: String
+  release: String
+}
+
+"Who is calling. `owner` from the page only (the server checks the request, see API.md); an agent's id from `dragsilk` (never a name that starts with `owner`); `owner, by comment` when the orchestrator applies a comment."
+input CallerInput {
+  by: String!
+  "A key unique to this call (track makes one); a second call with the same key changes nothing and answers as the first."
+  clientKey: String
+  "Optional: the agent session this write belongs to (track sends DRAGSILK_SESSION). Ties the change to the session and renews the session's leases. design/open-source/features/sessions-leases.md"
+  session: String
+}
+
+
+# ───────────────────────── round 3: initiatives, releases you can change, History (read models) ─────────────────────────
+# The generated reads (`initiatives`, `releases`, `items`, `works`, `changes`) stay. These hand-written reads give the
+# page and `dragsilk` ONE answer for what needs counting or ordering, so neither has to recompute it.
+
+"Items by status. `k` leaves dropped items out: the K of \"M of K done\". An empty initiative has k = 0 (the page says \"No items yet\")."
+type StatusCounts {
+  planned: Int!
+  inProgress: Int!
+  done: Int!
+  dropped: Int!
+  total: Int!
+  k: Int!
+}
+
+type ReleaseCount {
+  release: ID!
+  count: Int!
+}
+
+type StateCount {
+  state: String!
+  count: Int!
+}
+
+type ItemLine {
+  id: ID!
+  title: String!
+  status: String!
+  release: ID
+  "P-… or null."
+  initiative: ID
+  "The order inside its initiative (the step), null for an item in no initiative."
+  step: Float
+  "The place among the release's entries (a loose item's own place; a grouped item has the place of its group)."
+  position: Float
+  workCount: Int!
+}
+
+type WorkLine {
+  id: ID!
+  title: String!
+  stage: String!
+  state: String!
+  waitingOn: String
+  "The derived release (`Work.inRelease`)."
+  release: ID
+  item: ID
+}
+
+type DecisionLine {
+  id: ID!
+  title: String!
+  status: String!
+}
+
+type BugLine {
+  id: ID!
+  title: String!
+  severity: String!
+  status: String!
+  "The release it holds, when it holds one."
+  holds: ID
+}
+
+type InitiativeSummary {
+  id: ID!
+  title: String!
+  goal: String
+  status: String!
+  position: Float!
+  counts: StatusCounts!
+  "Items per release."
+  releases: [ReleaseCount!]!
+  "Work on its items, by state."
+  workByState: [StateCount!]!
+  work: [WorkLine!]!
+  openDecisions: [DecisionLine!]!
+  holdingBugs: [BugLine!]!
+}
+
+type LooseItems {
+  release: ID!
+  items: [ItemLine!]!
+}
+
+"The Initiatives tab: every initiative in tab order, and the items in no initiative grouped by release."
+type InitiativeBoard {
+  initiatives: [InitiativeSummary!]!
+  loose: [LooseItems!]!
+}
+
+type StepsIn {
+  release: ID!
+  items: [ItemLine!]!
+}
+
+"One initiative: its steps by release (each release's steps in step order), work with stage, the bugs its items COVER, the decisions ABOUT its items and its history."
+type InitiativeDetail {
+  initiative: InitiativeSummary!
+  steps: [StepsIn!]!
+  work: [WorkLine!]!
+  covers: [BugLine!]!
+  decisions: [DecisionLine!]!
+  history: [HistoryRow!]!
+}
+
+type ReleaseSummary {
+  id: ID!
+  title: String
+  note: String
+  "release | shelf"
+  kind: String!
+  "planned | in-progress | released"
+  status: String!
+  position: Float!
+  counts: StatusCounts!
+  "The checkouts that carry it (`dragsilk list releases` prints them)."
+  carriedBy: [String!]!
+  "Open bugs holding it (blocker or unknown severity in its checkout)."
+  heldBugCount: Int!
+  workCount: Int!
+}
+
+"One entry of a release in the release's order: an initiative group (`kind` group, its items in step order) or a loose item (`kind` item)."
+type RoadmapEntry {
+  "group | item"
+  kind: String!
+  "P-… for a group, I-… for a loose item."
+  id: ID!
+  title: String!
+  position: Float!
+  "A group: the initiative's status; a loose item: its status."
+  status: String!
+  "A group: its items in this release, in step order. A loose item: that item."
+  items: [ItemLine!]!
+}
+
+type RoadmapRelease {
+  release: ReleaseSummary!
+  entries: [RoadmapEntry!]!
+}
+
+"One place an item was and is: the structured from and to of a move, kept on the Change's CHANGED edge (not in the capped text)."
+type MoveLine {
+  item: ID!
+  fromRelease: String
+  toRelease: String
+  fromPosition: Float
+  toPosition: Float
+  fromInitiative: String
+  toInitiative: String
+}
+
+"A record other than an item that a change touched (kind: release, bug, decision, work, initiative …)."
+type TargetRef {
+  kind: String!
+  id: String!
+}
+
+"One row of History: an owner change (the old strip is gone: every owner change is here)."
+type HistoryRow {
+  id: ID!
+  n: Int!
+  ownerN: Int
+  at: DateTime!
+  action: String!
+  summary: String!
+  by: String!
+  "The paired device the change was made on (\"made on iPhone\"), null = the computer."
+  device: String
+  "True when the agent has acknowledged it: Undo is offered only while this is false; after it, \"Move back…\" / \"Reopen…\"."
+  acknowledged: Boolean!
+  acknowledgedAt: DateTime
+  undone: Boolean!
+  "True for an undo change (its summary says what it undid)."
+  isUndo: Boolean!
+  "A move, a release change or an initiative change (the filter `moves`)."
+  isMove: Boolean!
+  "Undo would be accepted now (not acknowledged, not undone, not an undo, has a plan, no later change in the way)."
+  canUndo: Boolean!
+  "For an undo row: the owner number of the change it undid (the page marks that change undone from this, not from the words)."
+  undoesOwnerN: Int
+  "The records other than items that the change touched: the page picks Reopen / Open the bug / Open Decisions from these, not from the summary."
+  targets: [TargetRef!]!
+  moves: [MoveLine!]!
+}
+
+"A record found by `findRecords` (fix round G2): any status, archived ones too, and feature ids."
+type FoundRecord {
+  id: ID!
+  "initiative | release | item | bug | work | decision | research | feature"
+  kind: String!
+  title: String!
+  status: String
+  "By the one archive rule (a fixed bug, a done item or work, an answered decision, the owner's word): the page marks it \"archived\"."
+  archived: Boolean!
+}
+
+type ContextLine {
+  id: ID!
+  kind: String!
+  "The neighbour's summary, or its title when it has none (titleOnly)."
+  line: String!
+  titleOnly: Boolean!
+  "person | agent | rule | title"
+  source: String!
+  "The typed edge this neighbour was reached by."
+  via: String!
+  "out = this record points at it; in = it points at this record."
+  direction: String!
+  "Set when the neighbour is in another project than this record."
+  project: String
+}
+
+type ContextCount {
+  kind: String!
+  via: String!
+  "The link in plain words after the kind and the count, for example \"in this release\" (\"32 items in this release\")."
+  word: String!
+  count: Int!
+  newest: [ContextLine!]!
+}
+
+"A record's own summary and context, and the summary line of each neighbour (at most 7, ordered by how well they explain the record). A record with more than 25 inbound links shows counts and the newest few instead."
+type ContextBundle {
+  id: ID!
+  kind: String!
+  title: String
+  summary: String
+  summarySource: String
+  context: String
+  neighbours: [ContextLine!]!
+  inbound: [ContextCount!]!
+  hub: Boolean!
+  inboundTotal: Int!
+}
+
+"I-118. A link that carries validity (BUILDS, COVERS, a decision's ABOUT): when it became true, when the tracker learned it, and, once stopped, when it stopped, when the tracker learned that, who stopped it and why. Times are ISO text."
+type ValidLink {
+  type: String!
+  from: ID!
+  fromKind: String!
+  to: ID!
+  toKind: String!
+  "`true` at the moment asked; `stopped` = it had stopped by then (only listed with `stopped: true`)."
+  state: String!
+  validFrom: String
+  "Where `validFrom` comes from: `stored` on the link, the start record's `created`, its `first-change`, or `unknown` (true since always)."
+  validFromSource: String!
+  learnedAt: String
+  stoppedAt: String
+  stopLearnedAt: String
+  stoppedBy: String
+  reason: String
+}
+
+"I-118. The links true at one moment. `asOf` is the moment used (the last millisecond of a day in the server's local time zone, or the time given, or now)."
+type ValidLinks {
+  asOf: String!
+  of: ID
+  links: [ValidLink!]!
+}
+
+"Test knowledge S1. Where the newest run of each machine stands, and what is not recorded: every read of the runs starts with this."
+type RunsAsOf {
+  inbox: String!
+  runs: Int!
+  lastImportAt: String
+  machines: [RunsMachineAsOf!]!
+  notRecorded: [String!]!
+}
+
+type RunsMachineAsOf {
+  machine: String!
+  newestRunAt: String
+  tool: String
+  level: String
+  commit: String
+  tree: String
+}
+
+"The cause class of a failed run, stage or failure signature (a judgement). `scope` says which."
+type RunCause {
+  class: String!
+  scope: String!
+  stage: String
+  signature: String
+  bug: String
+  note: String
+  by: String!
+  at: String!
+}
+
+type RunRow {
+  id: String!
+  machine: String!
+  runId: String!
+  tool: String!
+  level: String!
+  result: String!
+  startedAt: String!
+  finishedAt: String
+  durationMs: Int
+  commit: String
+  tree: String
+  dirty: Boolean
+  failedStage: String
+  failedAt: String
+  narrowed: [String!]!
+  workers: Int
+  timeToFirstFailureMs: Int
+  project: String
+  "Null = not classified (never counted as product or test)."
+  cause: RunCause
+  "The raw report file of the run: kept (whole, compressed, in the local archive) | over-limit (archived reduced only) | none (archived before raw reports were kept). Names, sizes and the hash only: no content is served; the file is opened with the local command dragsilk run raw."
+  rawState: String!
+  rawBytes: Int
+  rawWholeBytes: Int
+  rawSha256: String
+  rawFiles: [RunRawFile!]!
+  rawAt: String
+}
+
+type RunRawFile {
+  name: String!
+  bytes: Int!
+}
+
+type RunsList {
+  asOf: RunsAsOf!
+  rows: [RunRow!]!
+  total: Int!
+  wallMs: Float!
+  message: String
+}
+
+type RunStageRow {
+  stage: String!
+  tier: String!
+  status: String!
+  whyKind: String
+  whyText: String
+  startedAt: String
+  durationMs: Int
+  queueMs: Int
+  failedAt: String
+  countsRecorded: Boolean!
+  ran: Int
+  passed: Int
+  failed: Int
+  skipped: Int
+  flaky: Int
+  heldFailing: Int
+}
+
+type RunFailureRow {
+  stage: String!
+  tier: String!
+  file: String!
+  title: String!
+  project: String!
+  outcome: String!
+  errorLine: String!
+  signature: String!
+  attempt: Int!
+  durationMs: Int
+  retriedBy: String
+  pixels: Int
+  ratio: Float
+}
+
+type RunPage {
+  asOf: RunsAsOf!
+  run: RunRow!
+  stages: [RunStageRow!]!
+  failures: [RunFailureRow!]!
+  causes: [RunCause!]!
+  commitKnown: Boolean!
+  source: String!
+  failuresCapped: Int!
+  notRecorded: [String!]!
+  "The archive folder (machine/folder) the run was imported from, for the local command dragsilk run raw."
+  archiveFolder: String
+  "The day the first raw report was archived (null when none was): runs of `rawState` none were archived before it."
+  rawSince: String
+}
+
+type BugFoundCount {
+  source: String!
+  severity: String!
+  kind: String!
+  count: Int!
+}
+
+type BugEscaped {
+  id: String!
+  severity: String!
+  source: String!
+  area: String
+  title: String!
+}
+
+type BugSeverityCount {
+  severity: String!
+  count: Int!
+}
+
+type BugsFoundBy {
+  since: String
+  counts: [BugFoundCount!]!
+  total: Int!
+  escaped: [BugEscaped!]!
+  escapedTotal: Int!
+  escapedBySeverity: [BugSeverityCount!]!
+  notAnswered: [String!]!
+}
+
+"`json` is the whole report as JSON text, the same as `dragsilk tests report --json`."
+type TestSystemReport {
+  asOf: RunsAsOf!
+  json: String!
+}
+
+"I-115. One line of a context read: the record it names, its tier (1 explains, 2 open and waiting, 3 research, 4 notes, 5 other live neighbours, 6 closed), the link that brought it in, and the line as printed."
+type ContextReadLine {
+  id: ID!
+  kind: String!
+  tier: Int!
+  why: String!
+  status: String
+  line: String!
+}
+
+type ContextReadCut {
+  kind: String!
+  count: Int!
+}
+
+"I-115. The bounded, ranked context read (`dragsilk prime`). `text` is never longer than `budget` characters, its footer included; `lines` is the same selection as data; `cut` counts what did not fit, by kind in `cutKinds`; `firstCut` is the best record left out."
+type ContextRead {
+  id: ID!
+  kind: String!
+  budget: Int!
+  chars: Int!
+  text: String!
+  lines: [ContextReadLine!]!
+  cut: Int!
+  cutKinds: [ContextReadCut!]!
+  firstCut: ID
+}
+
+# ── Extracted facts (I-133, D723): what a language model wrote from text, through an agent. Never a typed record (no @node: the
+# library generates nothing for them); read only through `extractedFacts`, shown on a record's page in "Extracted (not typed)". ──
+
+"A record an extracted fact names: its id and kind (item, work, decision, comment, ...)."
+type ExtractedRef {
+  id: ID!
+  kind: String!
+}
+
+"An extracted fact. Counted in no typed read, doctor list, roadmap or release bar."
+type ExtractedFact {
+  "X-001"
+  id: ID!
+  "Always `extracted`."
+  label: String!
+  "One line; a statement the secret net withholds on the way out reads `This fact is not shown: it looks like it holds a secret`."
+  statement: String!
+  subject: ExtractedRef!
+  object: ExtractedRef
+  "The record the text was read from."
+  source: ExtractedRef!
+  quote: String
+  "A line or a line range of the source (12-18)."
+  lines: String
+  "The quote was found in the text the tracker holds for the source; null when it holds none (research text lives in its file)."
+  quoteSeen: Boolean
+  "The agent that wrote it."
+  by: String!
+  "The model that extracted it."
+  model: String!
+  at: String!
+  "extracted | confirmed | dismissed"
+  state: String!
+  stateBy: String
+  stateAt: String
+  stateNote: String
+  "The rule of the secret net that withheld the text on the way out, or null."
+  withheld: String
+}
+
+type Query {
+  "Round 5. The context bundle of any record id."
+  contextBundle(id: ID!): ContextBundle!
+  "I-118. The validity links (BUILDS, COVERS, a decision's ABOUT) true as of a day (YYYY-MM-DD, its end in the server's local time zone) or a time with its zone; now when `asOf` is not given. `of` = only the links of one record. `stopped` = also the links that had stopped by then. `dragsilk links`."
+  validLinks(of: ID, asOf: String, stopped: Boolean = false): ValidLinks!
+  "Round 4 fix round G2. Records whose id or title holds every word of `q`, archived ones included, and features by id or description. Live first, archived after; an id typed whole first."
+  findRecords(q: String!, limit: Int = 30): [FoundRecord!]!
+  health: Health!
+  "Owner changes not picked up yet, oldest first (`dragsilk feed`); all = every owner change."
+  ownerChanges(all: Boolean = false): [Change!]!
+  "Everything that touched one record, newest first."
+  history(id: ID!, limit: Int = 200): [Change!]!
+  "The stable link of a record in the page."
+  link(id: ID!): String!
+
+  "The Initiatives tab."
+  initiativeBoard: InitiativeBoard!
+  "One initiative (P-001): steps by release, work, bugs, decisions, history."
+  initiativeDetail(id: ID!): InitiativeDetail!
+  "Releases and shelves in order, with counts and the checkouts that carry them."
+  releaseBoard: [ReleaseSummary!]!
+  "The Roadmap: each release with its entries (groups and loose items) in the release's order."
+  roadmapBoard: [RoadmapRelease!]!
+  "History: every owner change, newest first. `moves` = only moves, release changes and initiative changes. `before` = only changes with an owner number below it (paging)."
+  ownerHistory(moves: Boolean = false, limit: Int = 200, before: Int): [HistoryRow!]!
+
+  "Round 4. What the code says about a bug (files, changed since, fix). Computed from git; the root field `comments` is the library's own, so the list of all comments is `commentList`."
+  bugCode(id: ID!): BugCode!
+  "Round 4. Files, commits and packages of an initiative (P-…), an item (I-…) or a work item."
+  recordCode(id: ID!): RecordCode!
+  "Round 4. Every comment, newest first, with where it was written and what it is also about. `before` = only comments written before that time (paging); `about` = a record id (written on it or also about it)."
+  commentList(limit: Int = 100, before: DateTime, about: ID): [CommentRow!]!
+  "Round 4. The lists of `dragsilk doctor`."
+  doctor: Doctor!
+  "Work state from facts: merged-into, unmerged commits, last agent write, idle, stale words and the release tags of every work item, from one read."
+  workFacts: WorkFactsOut!
+  "Whose turn it is: the derived turn of every open decision, every work item typed waiting on the owner and every open bug with comments, from one read (the same function as the doctor and the commands). Nothing in it is typed by anybody."
+  turns: TurnsOut!
+
+  "Round 4, slice 2. The Features view: grouped by domain, with the filters of the view (all optional)."
+  featureList(domain: String, status: String, edition: String, hasOpenBugs: Boolean, hasWork: Boolean, noHelpPage: Boolean, search: String): FeaturesView!
+  "Round 4, slice 2. One feature: domain, packages, patterns and the files they reach, documents, commands, agent tool, initiative, bugs, work, research."
+  featurePage(id: ID!): FeaturePage!
+  "Round 4, slice 2. The features a bug (BUG-…), work item, item (I-…) or initiative (P-…) touches."
+  recordFeatures(id: ID!): RecordFeatures!
+  "Round 4, slice 2. Research about a record, a feature id or `domain:<name>`, newest first."
+  researchAbout(id: ID!): [ResearchRow!]!
+  "Round 4, slice 2. The research list, newest first. `about` = a record, feature or domain; `state` = current | superseded; `kind` = repo | web | vault; `search` over title and summary."
+  researchList(about: ID, state: String, kind: String, search: String, limit: Int = 500): [ResearchRow!]!
+  "Round 4, slice 2. One research record, with its README when it is in a repository."
+  researchPage(id: ID!): ResearchPage!
+  "`dragsilk research check`, read only, answered on the computer the tracker runs on only (a paired device gets the error code MAC_ONLY): every file under the research folder of every configured repository at its reference commit, and what the read gate would do with it. Path, verdict, rule and line: never any text of a file."
+  researchCheck: [ResearchCheckRow!]!
+  "Round 4, slice 2. The registry's initiatives and the tracker initiative each is mapped to (O19)."
+  initiativeMap: [InitiativeMapRow!]!
+  "Round 5. The project of any record (id of a release, item, work, bug, decision, initiative, research, evidence...), or null. Computed by the rules of DESIGN-projects.md 2.2."
+  projectOf(id: ID!): String
+  "Test knowledge S1. The runs imported from the inbox, newest first. `failed` = failed, killed or crashed; `unclassified` = failed with no cause. `since` is an ISO time."
+  runs(since: String, level: String, machine: String, failed: Boolean, unclassified: Boolean, project: String, limit: Int = 50): RunsList!
+  "Test knowledge S1. One run: stages with seconds and queue wait, failures with their signatures, the causes. `machine` null = any machine; `runId` may be a prefix that names one run."
+  run(machine: String, runId: String!): RunPage
+  "Test knowledge S1. Bugs by who found them (source x severity x kind) and the ones that escaped every tier (owner, user, agent; product), from the bug nodes as they are."
+  bugsFoundBy(since: String, project: String): BugsFoundBy!
+  "Test knowledge S1. What the run records, the bug nodes and git say about the test system; what cannot be answered yet is listed, never zero."
+  testSystemReport(since: String): TestSystemReport!
+  "Extracted facts (I-133): facts about a record (`about`: as subject or object, or read from it as source), newest first. `state` = extracted | confirmed | dismissed | all; by default the dismissed are left out."
+  extractedFacts(about: ID, state: String, limit: Int = 200): [ExtractedFact!]!
+  "I-115. Context before work: one bounded, ranked read about a record (work, item, bug, decision, initiative, release, research). `budget` in characters (default: the setting prime_budget_chars; clamped to prime_budget_max_chars; at least 200). See design/open-source/features/context-read.md."
+  contextRead(id: ID!, budget: Int): ContextRead!
+  "The checks the work's project profile says its stages owe (`owed_checks`), and what is recorded for each. None when the profile declares none."
+  owedChecks(id: ID!): OwedChecks!
+}
+
+"One check a stage owes. `due`: the work is past that stage. `result`: pass | fail | not-run, null when not recorded. `proved`: it names a run, current for that result."
+type OwedCheck {
+  stage: String!
+  name: String!
+  due: Boolean!
+  result: String
+  proved: Boolean!
+}
+
+type OwedChecks {
+  work: ID!
+  stage: String!
+  project: String
+  checks: [OwedCheck!]!
+}
+
+type Mutation {
+  # ── the owner, in the page (each is undoable with `undo` while not picked up, except comment and evidence) ──
+  setBugSeverity(id: ID!, severity: Severity!, reason: String, caller: CallerInput!): Done!
+  queueAdd(id: ID!, position: String = "bottom", caller: CallerInput!): Done!
+  queueRemove(id: ID!, caller: CallerInput!): Done!
+  queueMove(id: ID!, before: ID, caller: CallerInput!): Done!
+  myOrderMove(id: ID!, before: ID, visible: [ID!], caller: CallerInput!): Done!
+  roadmapMove(id: ID!, release: ID!, before: ID, caller: CallerInput!): Done!
+  addItem(title: String!, release: ID!, group: String, description: String, summary: String, context: String, caller: CallerInput!): Done!
+  editItem(id: ID!, title: String, description: String, status: String, group: String, release: ID, caller: CallerInput!): Done!
+  linkItem(id: ID!, target: ID!, caller: CallerInput!): Done!
+  unlinkItem(id: ID!, target: ID!, caller: CallerInput!): Done!
+  answerDecision(id: ID!, answer: String, note: String, caller: CallerInput!): Done!
+  acceptRecommendation(id: ID!, note: String, caller: CallerInput!): Done!
+  "Round 4: `also` = ids of other records the comment is about (added with the text; ids named in the text are linked by the tracker too)."
+  comment(id: ID!, text: String!, also: [ID!], caller: CallerInput!): Done!
+  archive(id: ID!, caller: CallerInput!): Done!
+  restore(id: ID!, caller: CallerInput!): Done!
+  undo(ownerN: Int!, caller: CallerInput!): Done!
+
+  # ── round 3: initiatives and releases ──
+  "Agents may. `items` are put in at the end, in the order given (each leaves its old initiative)."
+  newInitiative(title: String!, goal: String, items: [ID!], project: ID, summary: String, caller: CallerInput!): Done!
+  "Agents may. status: active | paused | done | dropped."
+  editInitiative(id: ID!, title: String, goal: String, status: InitiativeStatus, caller: CallerInput!): Done!
+  "Agents may. `initiative` null = the item leaves its initiative. `before` (an item of that initiative) = its step; default the end. Changes no release."
+  setItemInitiative(id: ID!, initiative: ID, before: ID, caller: CallerInput!): Done!
+  "Owner only. Reorder the step of item `id` inside its initiative (before another item of it; null = the end). The group order inside every release follows."
+  initiativeStepMove(id: ID!, before: ID, caller: CallerInput!): Done!
+  "Owner only. The order of initiatives on the Initiatives tab."
+  initiativeOrderMove(id: ID!, before: ID, caller: CallerInput!): Done!
+  "Owner only. Move items (one Change, each item's from and to kept). They go to the end of `release`, or before the entry `before` (P-… or I-…) of it; an item of an initiative joins that initiative's group there."
+  moveItems(ids: [ID!]!, release: ID!, expect: [ExpectInput!]!, before: ID, caller: CallerInput!): Done!
+  "Owner only. Move an entry (P-… group or I-… loose item) of `release` before another entry; null = the end."
+  releaseGroupMove(release: ID!, entry: ID!, before: ID, caller: CallerInput!): Done!
+  "Owner only. A new release: `id` is a version (0.8.1) with `project`, or `<project>@<version>`. Planned unless `status`; `after` = the release it follows in the order (null = after the last release, before the shelves)."
+  addRelease(id: ID!, project: ID, summary: String, title: String, note: String, after: ID, status: String, caller: CallerInput!): Done!
+  "Owner only. The id never changes. status: planned | in-progress | released (a shelf cannot be released)."
+  editRelease(id: ID!, title: String, note: String, status: String, caller: CallerInput!): Done!
+  "Owner only. The order of the releases on the Roadmap (a release stays before the shelves)."
+  releaseOrderMove(id: ID!, before: ID, caller: CallerInput!): Done!
+  "Owner only. Mark released. `ship` items are marked done and stay; `moves` go to their release; items in neither stay as they are. Refused when an item chosen to move has work at merged or later, when `expect` is stale, and (unless `anyway`) while bugs hold the release."
+  closeRelease(id: ID!, ship: [ID!], moves: [CloseMoveInput!], expect: [ExpectInput!]!, anyway: Boolean = false, caller: CallerInput!): Done!
+
+  # ── evidence (the file is put on disk by the upload endpoint or by track; this records it) ──
+  "Round 4: `role` (before | after) on a picture of a bug."
+  addEvidence(id: ID, file: String!, kind: String!, title: String, bytes: Int, links: [ID!]!, option: String, role: String, caller: CallerInput!): Done!
+  editEvidence(id: ID!, title: String, links: [ID!], caller: CallerInput!): Done!
+  linkEvidence(id: ID!, targets: [ID!]!, role: String, caller: CallerInput!): Done!
+  unlinkEvidence(id: ID!, targets: [ID!]!, caller: CallerInput!): Done!
+
+  # ── agents, through track ──
+  "Work builds an item: give `item`, or `from: BUG-…` (the item that COVERS the bug) or `from: I-…`. `release` only for work that builds no item (printed as a warning by `dragsilk`)."
+  newWork(id: ID!, title: String!, release: ID, item: ID, from: ID, summary: String, context: String, caller: CallerInput!): Done!
+  claimWork(id: ID!, agent: String!, model: String, branch: String, worktree: String, lease: Int, caller: CallerInput!): Done!
+  setStage(id: ID!, stage: String!, state: WorkState, on: WaitingOn, note: String, caller: CallerInput!): Done!
+  recordCheck(id: ID!, name: String!, result: String!, note: String, caller: CallerInput!): Done!
+  "A check with the run that proves it (`dragsilk check … --run`): refused unless the run is in the tracker, has ended on a clean checkout at the work's newest commit, and its result agrees (pass: passed; fail: failed, killed or crashed)."
+  proveCheck(id: ID!, name: String!, result: String!, run: String!, note: String, caller: CallerInput!): Done!
+  recordReview(id: ID!, kind: String!, verdict: String!, file: String, caller: CallerInput!): Done!
+  "section: brief | plan | next replace the text; deviation | report | log add a dated Note."
+  addNote(id: ID!, section: String!, text: String!, caller: CallerInput!): Done!
+  linkBug(id: ID!, bug: ID!, caller: CallerInput!): Done!
+  handBack(id: ID!, summary: String!, report: String, caller: CallerInput!): Done!
+  ask(title: String!, options: [OptionInput!]!, recommendation: String, about: [ID!], context: String, project: ID, summary: String, caller: CallerInput!): Done!
+  editDecision(id: ID!, title: String, options: [OptionInput!], recommendation: String, context: String, reopen: Boolean = false, caller: CallerInput!): Done!
+  "Agents and the owner. Change the recommended option of an OPEN decision (refused once it is answered); the old option, the day, who and the reason (`why`, required) are kept in `recChanges` and in the history, and a comment on the decision tells the owner."
+  recommendDecision(id: ID!, option: String!, why: String!, caller: CallerInput!): Done!
+  logDecision(id: ID!, d: String!, caller: CallerInput!): Done!
+  "Agents and the owner. Set the summary (what the record is, in a line) and/or the context (why it exists, in two parts) of a release, initiative, item, work item (context too) or decision (summary only)."
+  setSummary(id: ID!, summary: String, context: String, replace: Boolean = false, caller: CallerInput!): Done!
+  "Agents. Remove a work item that a commit made (a stub) when nobody has linked or changed it: the slug is not made again. The owner undoes it with undoAgentChange."
+  removeStub(id: ID!, caller: CallerInput!): Done!
+  "The owner. Undo a change an agent made on purpose (a summary that replaced a person's, a removed stub), by its change number n."
+  undoAgentChange(n: Int!, caller: CallerInput!): Done!
+  setItemStatus(id: ID!, status: String!, caller: CallerInput!): Done!
+  acknowledge(ownerNs: [Int!], all: Boolean = false, note: String, caller: CallerInput!): Done!
+
+  # ── the bug sync and the import (the server and the migration call these; not for agents) ──
+  syncWorktrees(worktrees: [WorktreeInput!]!, caller: CallerInput!): Done!
+  "Upserts the given bug files; `complete: true` on the last batch marks bugs seen in no batch as gone. `problems` (malformed bug files, one line each) is kept for `health.bugSyncProblems` when the batch is the last one."
+  syncBugs(bugs: [BugFileInput!]!, run: String!, complete: Boolean = false, problems: [String!], caller: CallerInput!): Done!
+  "Reads the bug files and git now (the same read the server does on a timer). One run at a time: a request during a run makes it loop once more. Answers with what it found; `change` is null when nothing changed. Round 4: `quiet` answers `requested` at once and does not wait; `path` = a worktree of a configured repository (matched by the server, never run), `since` = a commit (a sha) to start from."
+  syncNow(path: String, since: String, quiet: Boolean = false, caller: CallerInput!): Done!
+  "The migration's door: creates or completes nodes and edges from one legacy record, keeping its dates. Idempotent."
+  importLegacy(kind: String!, json: String!, caller: CallerInput!): Done!
+
+  # ── round 4: code links, also-about, expected area (judgements; slice 1 part 2 builds them, until then they refuse) ──
+  "Agents and the owner. A bug's link to a file, by hand. `at` = the commit the link was seen at; `confirmed` = a person confirms it."
+  linkBugFile(id: ID!, repo: String, path: String!, lines: String, symbol: String, at: String, confirmed: Boolean = false, caller: CallerInput!): Done!
+  unlinkBugFile(id: ID!, repo: String, path: String!, lines: String, symbol: String, caller: CallerInput!): Done!
+  "A merge commit that carries no `Work:` line (history is not rewritten) belongs to a work item, by hand; or, with `none`, has no work item on purpose. `commit` = 7 to 40 hex digits of a merge the tracker knows; `reason` is required. Refuses a commit that is unknown, not a merge or already has a work item, and a work item that does not exist. A judgement: in the export, kept by a rebuild."
+  linkMerge(commit: String!, repo: String, work: ID, none: Boolean = false, reason: String!, caller: CallerInput!): Done!
+  "Agents and the owner. Work state from facts: \"more is owed on this work\", with a reason, for a work item whose commits are all merged but that has more parts to come. A judgement (in the export, kept by a rebuild); it lapses by itself when a new commit names the work. `clear` takes it away."
+  setWorkOwed(id: ID!, reason: String, clear: Boolean = false, caller: CallerInput!): Done!
+  "Agents and the owner (I-118). A link stopped being true: work → item (BUILDS), item → bug (COVERS) or decision → work, item or bug (ABOUT). The link is closed, not deleted: it is kept as a STOPPED_LINK with its times, and existing reads no longer show it. `reason` is required; `at` = when it stopped (a day or a time with its zone; default now), never in the future or before the link became true. No undo: link the records again. `dragsilk stop-link`."
+  stopLink(from: ID!, to: ID!, reason: String!, at: String, caller: CallerInput!): Done!
+  "\"I re-checked this file\": the comparison starts at the comparison tip now."
+  recheckBugFile(id: ID!, repo: String, path: String!, lines: String, symbol: String, caller: CallerInput!): Done!
+  "Add or remove a record a comment is also about (a change; undoable while not picked up)."
+  commentAlso(id: ID!, target: ID!, caller: CallerInput!): Done!
+  commentAlsoRemove(id: ID!, target: ID!, caller: CallerInput!): Done!
+  "The expected area of a planned item: a package name or a folder path ending in `/`."
+  setExpectedArea(id: ID!, area: String!, caller: CallerInput!): Done!
+  removeExpectedArea(id: ID!, area: String!, caller: CallerInput!): Done!
+
+  # ── round 4, slice 2: features, documents, research (judgements; the owner and agents) ──
+  "A document found by text is confirmed or dismissed for a feature (`clear` takes the decision back). The registry's own links cannot be dismissed."
+  setFeatureDocument(feature: ID!, repo: String, path: String!, verdict: String!, caller: CallerInput!): Done!
+  "Add research: `location` is a repository path (`docs/research/x`, or `repo:path`), a web address (https://…), or `vault:<root>/<path>` with a root named in the settings. `about` = records, feature ids or `domain:<name>`. Answers the new id (R-001)."
+  addResearch(title: String!, location: String!, summary: String, about: [ID!], project: ID, caller: CallerInput!): Done!
+  "Make research also about a subject (or confirm a suggestion)."
+  researchAlso(id: ID!, target: ID!, caller: CallerInput!): Done!
+  "Take a subject off research (an imported link is dismissed, a person's is deleted)."
+  researchRemove(id: ID!, target: ID!, caller: CallerInput!): Done!
+  "Mark research as replaced by another (`by` null = current again)."
+  researchSupersede(id: ID!, by: ID, caller: CallerInput!): Done!
+  "Map a registry initiative slug to a tracker initiative (`slug` null removes the mapping). One tracker initiative per slug."
+  setInitiativeRepoSlug(id: ID!, slug: String, caller: CallerInput!): Done!
+
+  # ── test knowledge S1 ──
+  "Class a failed run (or one stage, or one failure signature of it): product | test | infra-memory | infra-port | infra-container | infra-other | operator | voided | unknown. A judgement: it survives a rebuild of the runs. `product` asks for `bug` or the words \"fixed in this branch\" in `note`. Never changes a bug. An agent cannot change a cause the owner set. `remove` takes a cause away (also the orphan of a run that is gone); `class` is not needed then."
+  setRunCause(machine: String, runId: String!, class: String, stage: String, signature: String, bug: ID, note: String, remove: Boolean = false, caller: CallerInput!): Done!
+  "Read the run inbox now (the server does it with every sync). `rebuild` = check the whole archive in data/runs, then in one transaction delete every run observation and read it again (nothing changes when any archived folder is unreadable or the archive is incomplete); owner only; `acceptLoss` names run folders (machine/folder) the graph imported and the archive lost, and gives them up (recorded in the Change row, listed by the doctor); judgements stay. A plain import is idempotent. `rawMissing` = add the raw report file to runs archived before they were kept, from their inbox folder when it still holds the same files (it only adds; open to agents)."
+  importRuns(rebuild: Boolean = false, rawMissing: Boolean = false, note: String, acceptLoss: [String!], caller: CallerInput!): Done!
+
+  # ── extracted facts (I-133, D723) ──
+  "Agents only. A fact the agent's model extracted from text: `subject` (a record), one line `statement`, optional `object` (a record), the `source` record it was read from with a `quote` and/or `lines` (12-18), and the `model`. The text goes through the secret net (a hit is refused). Answers the new id (X-001). Touches no record."
+  addExtractedFact(subject: ID!, statement: String!, object: ID, source: ID!, quote: String, lines: String, model: String!, caller: CallerInput!): Done!
+  "The owner only. The fact is `confirmed`, nothing more: it never becomes a typed record."
+  confirmExtractedFact(id: ID!, note: String, caller: CallerInput!): Done!
+  "The owner, or the agent that wrote it while the owner has not judged it. Nothing is deleted: the fact is closed."
+  dismissExtractedFact(id: ID!, note: String, caller: CallerInput!): Done!
+}
+
+# ───────────────────────── I-117: dependencies between work and the ready read ─────────────────────────
+# One block, added after the rest (additive: no existing field changes). design/open-source/features/work-deps.md.
+
+extend type Work {
+  "The work items this one waits for: each has to finish (done, dropped, merged or later, or archived) before this one can start."
+  dependsOn: [Work!]! @relationship(type: "DEPENDS_ON", direction: OUT, properties: "Since")
+  "The work items that wait for this one (the same edge, read the other way)."
+  blocks: [Work!]! @relationship(type: "DEPENDS_ON", direction: IN, properties: "Since")
+}
+
+"A work item that can start now (`dragsilk ready`): open (queued or running), before `merged`, nobody holds it, and no dependency is still open."
+type ReadyWork {
+  id: ID!
+  title: String!
+  stage: String!
+  state: String!
+  "Its release as every reader shows it (the release of the item it builds; else the stored one)."
+  release: String
+  item: String
+  "Its dependencies, all of them finished."
+  dependsOn: [String!]!
+  "How many open work items wait for this one."
+  unblocks: Int!
+}
+
+extend type Query {
+  "I-117. The work items that can start now, by release and slug (no priority of its own)."
+  readyWork: [ReadyWork!]!
+}
+
+extend type Mutation {
+  "Agents and the owner. Work `id` depends on work `on` (`on` has to finish first). Refused when it would make a cycle; a second add changes nothing."
+  addDependency(id: ID!, on: ID!, caller: CallerInput!): Done!
+  "Agents and the owner. Take the dependency away; nothing changes when there is none."
+  removeDependency(id: ID!, on: ID!, caller: CallerInput!): Done!
+}
+
+# ───────────────────────── agent sessions and exclusive claims with a lease (I-120, I-121) ─────────────────────────
+# design/open-source/features/sessions-leases.md. Computed on read; no @node.
+
+"Is a work item claimed now. kind: lease (live, exclusive), lapsed (past its time, claimable), open (claimed without a lease, not exclusive), none."
+type WorkClaim {
+  work: ID!
+  kind: String!
+  claimed: Boolean!
+  agent: String
+  session: String
+  until: String
+  minutesLeft: Int!
+}
+
+"One run of one agent: no transcript, no secret, no path. work = the work items its changes touched."
+type AgentSession {
+  id: ID!
+  agent: String!
+  model: String
+  startedAt: String
+  lastSeen: String
+  changes: Int!
+  work: [ID!]!
+}
+
+extend type Query {
+  "I-121. The claim on one work item now; null for an unknown id."
+  workClaim(id: ID!): WorkClaim
+  "I-120. One agent session; null for an unknown id."
+  agentSession(id: ID!): AgentSession
+}
+
+extend type Mutation {
+  "I-121. The lease holder (same session, or same agent when the lease has none) extends its lease from now; minutes replaces its length."
+  renewLease(id: ID!, minutes: Int, caller: CallerInput!): Done!
+}

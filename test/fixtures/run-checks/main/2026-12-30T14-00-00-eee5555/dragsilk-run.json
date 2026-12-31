@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "run_id": "2026-12-30T14-00-00-eee5555",
+  "machine": "main",
+  "tool": "proof",
+  "level": "merge",
+  "mode": null,
+  "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "dirty": false,
+  "started_at": "2026-12-30T14:00:00Z",
+  "finished_at": "2026-12-30T14:20:00Z",
+  "result": "passed",
+  "workers": 4,
+  "failed_stage": null,
+  "tiers_asked": [
+    "unit-ts"
+  ],
+  "stages": [
+    {
+      "stage": "unit-ts",
+      "tier": "unit-ts",
+      "status": "passed",
+      "started_at": "2026-12-30T14:01:00Z",
+      "duration_ms": 61000,
+      "counts": {
+        "ran": 120,
+        "passed": 120,
+        "failed": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "held_failing": null
+      }
+    }
+  ],
+  "failures": [],
+  "attachments": []
+}

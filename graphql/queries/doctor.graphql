@@ -1,0 +1,33 @@
+# Round 4. The lists of `dragsilk doctor` (the "Code links" panel in Health). `exitCode` is what the command exits with (0 or 5);
+# a list with `information: true` never changes it; a list with `beforeRule: true` cannot fire before the commit rule starts in the repository.
+query Doctor {
+  doctor {
+    exitCode
+    total
+    ruleStart
+    beforeRuleCommits
+    beforeRuleSample {
+      id
+      text
+    }
+    lists {
+      key
+      title
+      information
+      beforeRule
+      why
+      count
+      lines {
+        id
+        text
+        command
+        createWork {
+          id
+          title
+          release
+          summary
+        }
+      }
+    }
+  }
+}

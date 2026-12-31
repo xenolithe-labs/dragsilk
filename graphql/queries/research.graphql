@@ -1,0 +1,17 @@
+# Round 4, slice 2. Research about one record, feature or domain (`domain:<name>`), newest first. `link` says whether it is linked
+# or only suggested (found in the text). Use researchList for the Research page and researchPage for one record.
+query ResearchAbout($id: ID!) {
+  researchAbout(id: $id) {
+    id
+    title
+    summary
+    date
+    state
+    origin
+    link
+    source
+    by
+    supersededBy
+    location { kind repo path url vault vaultPath text gone }
+  }
+}

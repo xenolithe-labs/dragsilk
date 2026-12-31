@@ -1,0 +1,163 @@
+/* Round 4, slice 2: the Features view, a feature page, the Features line, research. Ported from the design prototype
+   (r4-7-features a, r4-9-research a). Tokens only; scoped under .r4f or the .r4 sections so nothing else moves. */
+.r4f .ffil { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.r4f .ffil .field { min-height: var(--hit); }
+.r4f #fq, .r4f #rq { width: 300px; max-width: 100%; }
+.r4f .tgl { display: inline-flex; align-items: center; gap: 6px; min-height: var(--hit); white-space: nowrap; flex: none; }
+.r4f .glob { background: none; padding: 0; overflow-wrap: anywhere; }
+.r4f .cb { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); flex: none; }
+.r4f .muted, .r4 .muted { color: var(--text-3); }
+.r4f .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.r4f .mono { font-family: var(--font-mono); font-size: var(--fs-s); }
+.r4f .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); line-height: 18px; padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.r4f .chip.warnc { border-color: var(--warn); background: var(--warn-bg); color: var(--text); }
+.r4f .hint { font-size: var(--fs-s); color: var(--text-3); margin-top: 4px; }
+.r4f .empty { color: var(--text-3); font-size: var(--fs-s); padding: var(--sp-2) 0; }
+.r4f .sec-h { font-size: var(--fs-xs); font-weight: var(--fw-strong); letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); margin: var(--sp-5) 0 var(--sp-2); }
+/* D2 (re-walk F17): the page title is an h1 whose browser default is 2em on the body's one-line height, so two lines drew on top of each other */
+.r4 h1.vh1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-strong); overflow-wrap: anywhere; min-width: 0; margin: 0; }
+/* the round-3 pages hide their h1 under 640 px because the bar names the page; a feature or research page has no such bar title off a phone */
+.wrap:not(.phone) .r4 h1.vh1.ttl { display: block; }
+.r4f .sub-h { font-size: var(--fs-m); margin: 16px 0 6px; }
+.r4f .byrel { font-size: var(--fs-s); }
+.r4f .byrel li { padding: 3px 0; }
+.r4f .box.sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin: 8px 0; }
+.r4f .sum dl { margin: 0; }
+.r4f .sum dt { font-size: var(--fs-xs); color: var(--text-3); }
+.r4f .sum dd { margin: 0; font-weight: var(--fw-strong); overflow-wrap: anywhere; }
+.r4f .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-5); }
+.r4f .back { margin-bottom: 4px; }
+.r4f .callout { padding: var(--sp-3); border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); font-size: var(--fs-s); margin: 8px 0; }
+.r4f .callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+.r4f .cl { margin: 4px 0 4px 8px; font-size: var(--fs-s); }
+.r4f .cl li { padding: 2px 0; overflow-wrap: anywhere; }
+.r4f .reach { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: var(--fs-s); margin: 4px 0 8px; max-width: 90ch; }
+.r4f .reach dt { font-weight: var(--fw-strong); }
+.r4f .reach dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Features view */
+.fgrp { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: 6px; }
+.fgh { margin: 0; font-size: var(--fs-m); }
+.fgb { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; padding: 8px var(--sp-3); cursor: pointer; text-align: left; min-height: var(--hit); color: var(--text); font: inherit; }
+.fgb:hover { background: var(--surface-2); }
+.fdn { font-weight: var(--fw-strong); }
+.chev { display: inline-block; width: 8px; height: 8px; border: solid var(--text-2); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .1s; flex: none; }
+.fgb[aria-expanded=true] .chev { transform: rotate(45deg); }
+.fgc { font-size: var(--fs-s); font-weight: 400; }
+.flist { border-top: 1px solid var(--border); list-style: none; margin: 0; padding: 0; }
+.r4f .frow { display: grid; grid-template-columns: minmax(210px, 1.1fr) minmax(0, 2.2fr) 92px 96px 78px 56px 82px 150px; gap: 10px; align-items: center; padding: 6px var(--sp-3); border-top: 1px solid var(--border); font-size: var(--fs-s); list-style: none; }
+.r4f .frow:first-child { border-top: 0; }
+.r4f .fid { overflow-wrap: anywhere; }
+.r4f .fdw { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.r4f .fdesc.whole { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.r4f .fdesc { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-2); }
+.r4f .fmk { display: flex; gap: 4px; flex-wrap: wrap; }
+.r4f .fcol.fn { white-space: nowrap; }
+.r4f .fcol.fn .pl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.r4f .fhead { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; margin-bottom: -1px; font-weight: var(--fw-strong); color: var(--text-2); font-size: var(--fs-xs); }
+.fst2 { font-size: var(--fs-xs); padding: 0 7px; border-radius: 9px; border: 1px solid var(--border); white-space: nowrap; }
+.fs-shipped { border-color: var(--ok); color: var(--ok); }
+.fs-in-progress { border-color: var(--accent); color: var(--accent); }
+.fs-planned { color: var(--text-2); }
+.flinex { margin: 4px 0; font-size: var(--fs-s); }
+.ftl2 { font-size: var(--fs-s); line-height: 22px; }
+.fline { font-size: var(--fs-s); }
+section.fts.r4 { margin: var(--sp-4) 0; }
+.r4 details.d4 > summary { cursor: pointer; color: var(--accent); font-size: var(--fs-s); min-height: 28px; display: inline-flex; align-items: center; }
+@media (max-width: 640px), (max-width: 1099px) and (any-pointer: coarse) {
+  .r4f .frow.fhead { display: none; }
+  .r4f .frow { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+  .r4f .frow .fid { order: 1; flex: 1 1 auto; min-width: 0; }
+  .r4f .frow .fc-st { order: 2; }
+  .r4f .frow .fc-ed { order: 3; }
+  .r4f .frow .fdw { order: 4; flex: 1 1 100%; }
+  .r4f .frow .fdesc { -webkit-line-clamp: 3; }
+  .r4f .frow .fn { order: 5; flex: none; }
+  .r4f .fcol.fn .pl { position: static; width: auto; height: auto; clip: auto; color: var(--text-3); }
+  .r4f .frow .fmk { order: 6; flex: 1 1 100%; }
+  .fgb { flex-wrap: wrap; }
+  .fgc { flex-basis: 100%; margin-left: 18px; }
+  .r4f .two { grid-template-columns: 1fr; }
+  .r4f #fq, .r4f #rq { width: 100%; }
+  .r4f .ffil .field { flex: 1 1 100%; }
+}
+@container (max-width: 640px) {
+  .r4f .frow.fhead { display: none; }
+  .r4f .frow { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+  .r4f .frow .fid { order: 1; flex: 1 1 auto; min-width: 0; }
+  .r4f .frow .fc-st { order: 2; }
+  .r4f .frow .fc-ed { order: 3; }
+  .r4f .frow .fdw { order: 4; flex: 1 1 100%; }
+  .r4f .frow .fdesc { -webkit-line-clamp: 3; }
+  .r4f .frow .fn { order: 5; flex: none; }
+  .r4f .fcol.fn .pl { position: static; width: auto; height: auto; clip: auto; color: var(--text-3); }
+  .r4f .frow .fmk { order: 6; flex: 1 1 100%; }
+  .fgb { flex-wrap: wrap; }
+  .fgc { flex-basis: 100%; margin-left: 18px; }
+  .r4f .two { grid-template-columns: 1fr; }
+  .r4f #fq, .r4f #rq { width: 100%; }
+  .r4f .ffil .field { flex: 1 1 100%; }
+}
+
+/* Research */
+.rsec { margin-top: 18px; }
+.rlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 100ch; }
+.rrow { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 10px 12px; }
+.rrow.sug { border-style: dashed; background: var(--surface-2); }
+.rrow.old { opacity: .85; }
+.rh { display: flex; gap: 2px 10px; flex-wrap: wrap; align-items: baseline; line-height: var(--lh-m); }
+.rtt { font-weight: var(--fw-strong); overflow-wrap: anywhere; line-height: var(--lh-m); min-width: 0; }
+.rs { margin: 4px 0; max-width: 80ch; overflow-wrap: anywhere; }
+.rw { font-size: var(--fs-s); overflow-wrap: anywhere; }
+.rsg { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; font-size: var(--fs-s); }
+.rgrp { margin-bottom: 14px; }
+.rgh { font-size: var(--fs-m); line-height: var(--lh-l); margin: 10px 0 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rsec .chip, .rgrp .chip, .rrow .chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); line-height: 18px; padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.rrow .chip.warnc { border-color: var(--warn); background: var(--warn-bg); color: var(--text); }
+.readme { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 18px; max-width: 92ch; font-size: var(--fs-s); line-height: 22px; overflow-wrap: anywhere; }
+.readme h2, .readme h3, .readme h4, .readme h5 { margin: 16px 0 6px; line-height: 24px; }
+.readme h2 { font-size: var(--fs-l); }
+.readme h3 { font-size: var(--fs-m); }
+.readme h4, .readme h5 { font-size: var(--fs-s); }
+.readme p { margin: 6px 0; }
+.readme ul, .readme ol { margin: 6px 0 6px 22px; list-style: revert; }
+.readme li { margin: 2px 0; }
+.readme pre { background: var(--surface-3); border-radius: 4px; padding: 8px 10px; overflow: auto; font: var(--fs-xs)/18px var(--font-mono); white-space: pre; }
+.readme code { font-family: var(--font-mono); background: var(--surface-3); padding: 0 4px; border-radius: 3px; word-break: break-word; }
+.pathbox { background: var(--surface-3); padding: 3px 8px; border-radius: 4px; word-break: break-all; }
+.aboutl { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.achip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 14px; padding: 0 4px 0 10px; background: var(--surface-2); font-size: var(--fs-s); min-height: 28px; }
+.r4-dlg .res { border: 1px solid var(--border); border-radius: var(--radius); max-height: 260px; overflow: auto; list-style: none; margin: 6px 0 0; padding: 0; }
+.r4-dlg .res li { border-top: 1px solid var(--border); font-size: var(--fs-s); }
+.r4-dlg .res li:first-child { border-top: 0; }
+.r4-dlg .resrow { display: flex; width: 100%; gap: var(--sp-2); align-items: center; padding: 8px var(--sp-3); background: none; border: 0; text-align: left; color: var(--text); cursor: pointer; font: inherit; font-size: var(--fs-s); min-height: 44px; }
+.r4-dlg .resrow:hover { background: var(--accent-bg); }
+.r4-dlg .resrow .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.r4-dlg .resrow .addw { border: 1px solid var(--accent); color: var(--accent); border-radius: var(--radius); padding: 2px 10px; font-weight: var(--fw-strong); }
+.r4-dlg .chip { display: inline-flex; font-size: var(--fs-xs); padding: 0 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.r4-dlg .fld textarea.field { width: 100%; }
+@media (max-width: 640px) { .readme { padding: 10px 12px; } }
+.r4-dlg .res li, .r3 .r4-dlg .res li { display: block; padding: 0; }
+
+/* a phone touch target is 44 px: the id link of a feature row and the links of the Features line on a record (one per row, commas gone) */
+.wrap.phone .r4f .frow .fid, .wrap.phone .flinex a { display: inline-flex; align-items: center; min-height: var(--hit-touch); }
+.wrap.phone .flinex > span { display: block; }
+.wrap.phone .flinex .fsep { display: none; }
+.wrap.phone a.rtt { display: inline-flex; align-items: center; min-height: var(--hit-touch); line-height: 22px; }
+.wrap.phone .rgh a { display: inline-flex; align-items: center; min-height: var(--hit-touch); line-height: var(--lh-l); }
+
+/* README tables (D1) */
+.readme .rd-tbl { overflow-x: auto; margin: 8px 0; max-width: 100%; }
+.readme .rd-tbl:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.readme table { border-collapse: collapse; font-size: var(--fs-s); min-width: 100%; }
+.readme th, .readme td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.readme th { background: var(--surface-2); font-weight: var(--fw-strong); }
+
+/* the Research filters: two to a row on a phone, so the results are not pushed below the fold */
+@container (max-width: 640px) {
+  .r4f .ffil select.field { flex: 1 1 calc(50% - 8px); min-width: 0; }
+}
+@media (max-width: 640px) {
+  .r4f .ffil select.field { flex: 1 1 calc(50% - 8px); min-width: 0; }
+}
+.rtt > span { min-width: 0; }

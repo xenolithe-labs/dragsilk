@@ -1,0 +1,16 @@
+# Releases and shelves in order: kind (release | shelf), status, title, note, counts by status, the checkouts that
+# carry each, the number of open bugs that hold it, and its work. `dragsilk list releases` prints the same.
+query Releases {
+  releaseBoard {
+    id
+    title
+    note
+    kind
+    status
+    position
+    counts { planned inProgress done dropped total k }
+    carriedBy
+    heldBugCount
+    workCount
+  }
+}

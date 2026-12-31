@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+    tags-ignore: ['v*'] # a tag runs the release workflow, which calls this one
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads the history
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: install
+        run: scripts/ci-steps.sh install
+      - name: typecheck
+        run: scripts/ci-steps.sh typecheck
+      - name: build
+        run: scripts/ci-steps.sh build
+      # The suite starts its own throwaway Neo4j (neo4j:5-community, random password, data on tmpfs) through the runner's
+      # docker (test/global-setup.ts), so there is no service container and no secret.
+      - name: test
+        run: scripts/ci-steps.sh test
+      - name: neutral check
+        run: scripts/ci-steps.sh neutral
+      - name: licence check
+        run: scripts/ci-steps.sh licences
+      - name: secret scan
+        run: scripts/ci-steps.sh secrets
+      - name: dependency audit (warns)
+        run: scripts/ci-steps.sh audit

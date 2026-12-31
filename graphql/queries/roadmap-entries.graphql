@@ -1,0 +1,15 @@
+# The Roadmap in the release's own order: for each release its entries, initiative groups and loose items in order
+# (position shares one number space; inside a group the items are in step order). One drag context, one list.
+query RoadmapEntries {
+  roadmapBoard {
+    release { id title note kind status position counts { planned inProgress done dropped total k } carriedBy heldBugCount }
+    entries {
+      kind
+      id
+      title
+      position
+      status
+      items { id title status release initiative step position workCount }
+    }
+  }
+}

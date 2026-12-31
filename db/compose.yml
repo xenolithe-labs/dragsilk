@@ -1,0 +1,43 @@
+# The tracker's OWN Neo4j. Never another database on this computer (a Neo4j started by hand, ports 7474/7687): different name,
+# different ports, different volume (neo4j:5-community).
+# The container name, the two ports and the secrets folder are overridable by DRAGSILK_DB_CONTAINER, DRAGSILK_DB_HTTP_PORT,
+# DRAGSILK_DB_BOLT_PORT and DRAGSILK_SECRETS_DIR (the compose project by `-p`), so the tests start their own throwaway copy
+# through the same script. Started by `pnpm db:up` (scripts/db-up.ts), which makes the password files first; never run
+# this file by hand. The secret is the copy `.secrets/dragsilk-neo4j-auth.container` (the image needs it readable by "other",
+# see src/db/auth.ts); the server reads `.secrets/dragsilk-neo4j-auth` (mode 600; the old volume's `.secrets/neo4j-auth` is kept for the rollback).
+name: dragsilk
+services:
+  neo4j:
+    image: neo4j:5-community
+    container_name: ${DRAGSILK_DB_CONTAINER:?name the container with DRAGSILK_DB_CONTAINER, pnpm db:up sets it}
+    restart: unless-stopped
+    # R4-7: Neo4j needs about 11 s to shut down; the default stop killed it after about 1 s (exit 137). pnpm db:down passes the same -t 60.
+    stop_grace_period: 60s
+    labels:
+      # which data home made this container: `pnpm db:up` and `pnpm db:down` refuse a container that belongs to another data home
+      dragsilk.data-home: ${DRAGSILK_DATA_HOME:-}
+    ports:
+      - "127.0.0.1:${DRAGSILK_DB_HTTP_PORT:-7476}:7474"   # http (Neo4j Browser)
+      - "127.0.0.1:${DRAGSILK_DB_BOLT_PORT:-7690}:7687"   # bolt
+    environment:
+      # The image reads NEO4J_AUTH from this file ("neo4j/<password>"); the password is in no environment listing.
+      NEO4J_AUTH_FILE: /run/secrets/neo4j_auth
+      # The GraphQL library needs the APOC core plugin (its generated Cypher calls apoc.date.convertFormat). The image
+      # ships it in /var/lib/neo4j/labs; this switches it on, nothing is downloaded.
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
+    secrets:
+      - neo4j_auth
+    volumes:
+      - dragsilk-neo4j-data:/data
+volumes:
+  # The volume is named after the container: another container name (a test copy) can never attach the real data.
+  # With the default container this is dragsilk-neo4j-data, as before (the key stays the same, so the volume's
+  # compose label is the one the existing volume was made with).
+  dragsilk-neo4j-data:
+    name: ${DRAGSILK_DB_CONTAINER:?name the container}-data
+secrets:
+  neo4j_auth:
+    file: ${DRAGSILK_SECRETS_DIR:-../.secrets}/dragsilk-neo4j-auth.container

@@ -1,0 +1,170 @@
+/* Round 4: the top bar that never grows past the window (F1), Health as a panel over the page with the Code links lists (B7, F2),
+   the "..." menu, and the confirmation band that overlays the page without moving it (F20, F22). Loaded last. Tokens only. */
+
+.app { position: relative; }
+
+/* ---- top bar: brand, views, tools (Health, Jump, the unread chip, "...") ---- */
+.brand .vtitle { display: none; }
+.tools { min-width: 0; flex-shrink: 0; }
+.tools .more { display: inline-flex; }
+.tools .hbtn[aria-expanded=true] { background: var(--accent-bg); border-color: var(--accent); }
+.tools .jump4 .jmid, .tools .jump4 .jico { display: none; }
+.tools .jump4 svg { width: 16px; height: 16px; }
+.pend .pw-s { display: none; font-weight: var(--fw-regular); }
+
+/* C6 (board r4-6 t1440): at every width the tabs use the short names and a badge is its number (the words are still read aloud) */
+.nv .nl { display: none; }
+.nv .ns { display: inline; }
+.nbadge .nb-w { display: none; }
+/* 1500 and under: the chip says "12 unread" (the long words are read aloud) */
+@container (max-width: 1500px) {
+  .pend .pw { display: none; }
+  .pend .pw-s { display: inline; font-size: var(--fs-xs); }
+}
+/* 1240 and under: nine tabs with two-digit counts and the change chip do not fit, so Evidence and Archive (the least used) go into "..." a little earlier than the rest of the 1100 rules below */
+@container (max-width: 1240px) {
+  .nv-lo { display: none; }
+  .menu .mi.mi-lo { display: flex; }
+}
+/* 1140 and under (was 1100: Research is the ninth tab): the logo stands for the name, Evidence and Archive then Health go into "..." */
+@container (max-width: 1140px) {
+  .brand-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .brand { padding: 0 var(--sp-3); }
+  .nv-lo { display: none; }
+  .tools .jump4 .jfull { display: none; }
+  .tools .jump4 .jmid { display: inline; }
+  .menu .mi.mi-lo { display: flex; }
+}
+/* 1000 and under: Research (the ninth tab, the seventh here) no longer fits beside the change chip and three-digit counts: it goes into "..." like Features does in the narrow layout */
+@container (max-width: 1000px) {
+  .nv-res { display: none; }
+  .menu .mi.mi-res { display: flex; }
+}
+/* 800 and under: Health goes into "..." and Jump is the magnifier */
+@container (max-width: 800px) {
+  .tools .hbtn { display: none; }
+  .menu .mi.mi-health { display: flex; }
+  .tools .jump4 .jmid { display: none; }
+  .tools .jump4 .jico { display: inline-block; }
+  /* six tabs (Features since round 4) with the change chip must fit at 641 to 800: tighter tabs, no gap */
+  .nv { padding: 0 5px; }
+  .views { gap: 0; }
+  .tools { padding: 0 6px; gap: 4px; }
+}
+/* 720 and under (641 to 720): the chip is its number, the tabs are tighter, so six tabs with their counts and a three-digit chip fit */
+@container (max-width: 720px) {
+  .pend .pw-s { display: none; }
+  .pend { padding: 0 var(--sp-2); }
+  .nv { padding: 0 4px; gap: 3px; }
+  .nbadge { padding: 0 4px; }
+}
+/* the narrow layout: the view's name is the title, the view bar is at the foot, the chip is its count. The view bar has the board's five
+   places (C6, board r4-6 t480): Features is in "..." there, and a badge sits at the top right of its icon, never on it */
+@container (max-width: 640px) {
+  .nv-feat, .nv-res { display: none; }
+  .menu .mi.mi-feat, .menu .mi.mi-res { display: flex; }
+  .nbadge { left: calc(50% + 10px); top: 0; }
+  .brand .logo, .brand .brand-n { display: none; }
+  .brand .vtitle { display: inline; font-size: var(--fs-l); font-weight: var(--fw-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand { min-width: 0; }
+  .pend .pw-s { display: none; }
+  .pend { padding: 0 10px; }
+}
+
+/* ---- the "..." menu ---- */
+.menu { position: absolute; right: 8px; top: calc(var(--bar-h) - 2px); z-index: 25; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, .25); min-width: 240px; max-width: calc(100% - 16px); padding: 4px; }
+.menu .mi { display: flex; width: 100%; min-height: var(--hit); align-items: center; padding: 0 var(--sp-3); background: none; border: 0; text-align: left; color: var(--text); text-decoration: none; cursor: pointer; font: inherit; border-radius: 4px; }
+.menu .mi:hover, .menu .mi:focus-visible { background: var(--surface-2); }
+.menu .mi-lo, .menu .mi-health, .menu .mi-feat, .menu .mi-res { display: none; }
+.menu .mi-note { display: block; padding: 6px var(--sp-3); font-size: var(--fs-s); color: var(--text-3); }
+@container (max-width: 640px) { .menu .mi { min-height: var(--hit-touch); } }
+
+/* ---- Health: a panel over the page ---- */
+.hpanel { position: absolute; top: calc(var(--bar-h) + 4px); right: 12px; z-index: 22; width: min(660px, calc(100% - 24px)); max-height: calc(100% - var(--bar-h) - 24px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 14px 40px rgba(0, 0, 0, .3); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-s); }
+.hpanel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.hpanel .hp-h { position: sticky; top: calc(var(--sp-3) * -1); display: flex; align-items: center; gap: var(--sp-3); background: var(--surface); z-index: 1; padding: var(--sp-1) 0; margin-bottom: var(--sp-1); }
+.hpanel .hp-h h2 { flex: 1; font-size: var(--fs-m); }
+.hpanel .hp-h kbd { margin-left: 6px; }
+.hpanel .hl { display: flex; gap: 6px 20px; flex-wrap: wrap; color: var(--text-2); margin-bottom: 8px; }
+:is(.hpanel, .hpanel-in) .dh { font-size: var(--fs-m); margin: 12px 0 2px; }
+:is(.hpanel, .hpanel-in) .dh2 { font-size: var(--fs-s); margin: 12px 0 2px; color: var(--text-2); }
+:is(.hpanel, .hpanel-in) .dlist { margin-top: 6px; }
+:is(.hpanel, .hpanel-in) .dl { padding: 6px 0; border-top: 1px solid var(--border); }
+:is(.hpanel, .hpanel-in) .dl:first-child { border-top: 0; }
+:is(.hpanel, .hpanel-in) .dl .dtop { display: flex; gap: 8px; align-items: baseline; }
+:is(.hpanel, .hpanel-in) .dl .dtitle { flex: 1; min-width: 0; }
+:is(.hpanel, .hpanel-in) .dl .dn { display: inline-block; min-width: 30px; text-align: right; font-size: var(--fs-m); }
+:is(.hpanel, .hpanel-in) .dl .dcmd { margin: 3px 0 0 38px; }
+:is(.hpanel, .hpanel-in) .dl .dt { margin-left: 38px; }
+:is(.hpanel, .hpanel-in) .dl.wait, .hpanel .dl.none { color: var(--text-2); }
+:is(.hpanel, .hpanel-in) .dl .wt2, .hpanel .dl .ok-t { display: flex; gap: 8px; align-items: flex-start; }
+:is(.hpanel, .hpanel-in) code { font-family: var(--font-mono); background: var(--surface-3); padding: 1px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+:is(.hpanel, .hpanel-in) .dex { margin: 2px 0 2px 8px; padding-left: 16px; list-style: disc; display: flex; flex-direction: column; gap: 4px; }
+:is(.hpanel, .hpanel-in) .dlink { display: inline-block; background: none; border: 0; color: var(--accent); padding: 3px 0; cursor: pointer; font: inherit; text-align: left; text-decoration: underline; }
+:is(.hpanel, .hpanel-in) .dinfo { margin-left: 4px; }
+:is(.hpanel, .hpanel-in) .dexit { margin-top: var(--sp-3); border-top: 1px solid var(--border); padding-top: var(--sp-2); }
+:is(.hpanel, .hpanel-in) .g { display: inline-flex; width: 14px; height: 14px; flex: none; position: relative; margin-top: 2px; }
+:is(.hpanel, .hpanel-in) .g-info { background: var(--text-3); border-radius: 50%; }
+:is(.hpanel, .hpanel-in) .g-info:after { content: "i"; position: absolute; inset: 0; color: var(--surface); font: italic 700 10px/14px Georgia, serif; text-align: center; }
+:is(.hpanel, .hpanel-in) .g-done { background: var(--ok); border-radius: 50%; }
+:is(.hpanel, .hpanel-in) .g-done:after { content: ""; position: absolute; left: 4px; top: 2px; width: 4px; height: 7px; border: solid var(--surface); border-width: 0 2px 2px 0; transform: rotate(40deg); }
+@container (max-width: 640px) {
+  .hpanel { left: 8px; right: 8px; width: auto; max-height: calc(100% - var(--bar-h) - 76px); }
+  :is(.hpanel, .hpanel-in) .dl .dcmd { margin-left: 0; }
+  :is(.hpanel, .hpanel-in) .dl .dt { margin-left: 0; }
+  :is(.hpanel, .hpanel-in) .dlink { min-height: 36px; }
+}
+
+/* ---- F20: the confirmation band overlays the page without moving it; F22: nothing hides under it or the top bar ---- */
+.top-rows { position: relative; z-index: 18; }
+@media (min-width: 641px) {
+  .top-rows .r3 .bandslot { position: absolute; top: 100%; left: 0; right: 0; height: auto; overflow: visible; z-index: 18; background: none; border: 0; pointer-events: none; margin: 0; }
+  .top-rows .r3 .bandslot.x-idle { height: 0; overflow: hidden; }
+  .top-rows .r3 .bandslot .x-band { height: auto; pointer-events: auto; margin: 0 auto; max-width: 1240px; border: 1px solid var(--mine); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 10px 28px rgba(0, 0, 0, .22); padding: 8px var(--sp-4); }
+  .top-rows .r3 .bandslot .x-band.x-bad { border-color: var(--bad); }
+  .top-rows .r3 .bandslot .x-band.x-ok { border-color: var(--ok); }
+  .top-rows .r3 .bandslot.x-idle .x-band { background: transparent; border: 0; box-shadow: none; padding: 0; }
+}
+.main { scroll-padding-top: 72px; }
+.main [id] { scroll-margin-top: 72px; }
+
+/* the dialog takes focus back after a click that left it on the page (WebKit, walk F7) without a ring */
+.dlg:focus { outline: none; }
+
+/* ---- the mark-released dialog (walk F4, F6, F8, F9) ---- */
+.r3 .x-h { font-size: var(--fs-m); font-weight: var(--fw-strong); margin: var(--sp-3) 0 var(--sp-1); }
+.r3 .dests .x-tg { border-top: 1px solid var(--border); background: var(--surface); }
+.r3 .dests .x-tg:first-child { border-top: 0; }
+.r3 .dests .x-tg.x-on { background: var(--accent-bg); outline: 2px solid var(--accent); outline-offset: -2px; }
+.r3 .dests .x-tg input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- keys (walk F11, F13): keycaps stay together, the text wraps beside them; the keyboard line shows only in a narrow window (the side
+   panel says the same beside the list) and never on a touch-only phone ---- */
+.r3 .x-keys li { align-items: flex-start; flex-wrap: wrap; }
+.r3 .x-keys li > span:last-child { flex: 1 1 100px; min-width: 0; }
+.r3 .x-keys .kc { display: inline-flex; gap: 4px; flex: none; align-items: center; white-space: nowrap; min-width: 60px; }
+.r3 .x-keys .kc > span { color: var(--text-2); }
+.r3 .keyline { display: none; }
+@media (max-width: 900px) and (any-pointer: fine) { .r3 .keyline { display: block; } }
+
+/* ---- "In the way of 0.8.0: 5 bugs" under the release header (walk F15): open on a desktop, one line on a phone ---- */
+.r3 .inway { margin: 4px var(--sp-3) 8px; padding: 6px var(--sp-3); border: 1px solid var(--warn); background: var(--warn-bg); border-radius: var(--radius); font-size: var(--fs-s); }
+.r3 .inway summary { cursor: pointer; font-weight: var(--fw-strong); min-height: 28px; display: flex; align-items: center; }
+.r3 .inway ul { margin-top: 4px; }
+.r3 .inway li { padding: 2px 0; display: flex; gap: 6px; align-items: baseline; }
+
+/* ---- Bugs list rows: a title wraps to two lines at word breaks (walk F3), a twin says what tells it apart (F18) ---- */
+.bi .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+.bi .chip.twin { white-space: normal; }
+
+/* a band lies over the top of the page: only its buttons and links take the pointer, so a control under its text stays clickable */
+.top-rows .r3 .bandslot .x-band { pointer-events: none; }
+.top-rows .r3 .bandslot .x-band :is(button, a) { pointer-events: auto; }
+/* touch: every summary and link-button of the round 4 blocks is 44 px high */
+.wrap.phone .r4 details > summary, .wrap.phone .r3 .inway summary, .wrap.phone :is(.hpanel, .hpanel-in) .dlink, .wrap.phone .c4 details > summary { min-height: 44px; display: flex; align-items: center; }
+
+/* F18: a twin bug shows its whole id under the title; F3: "more" shows the whole of a long title */
+.bi .idline { display: block; font-size: var(--fs-xs); color: var(--text-3); overflow-wrap: anywhere; }
+.bi.whole .t { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.bi-wrap .more-t { flex: none; align-self: flex-start; min-height: 28px; padding: 4px var(--sp-2); font-size: var(--fs-s); color: var(--accent); background: none; border: 0; text-decoration: underline; cursor: pointer; }
+.wrap.phone .bi-wrap .more-t { min-height: 44px; display: block; }

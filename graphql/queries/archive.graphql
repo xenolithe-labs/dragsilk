@@ -1,0 +1,78 @@
+# The archive: the candidates and the facts of the one rule (API.md, "The archive rule"). The page applies the rule:
+#   explicit `archived` true/false wins; else item/work done or dropped, bug fixed or wontfix, decision answered and picked up.
+# A decision's answer is picked up when none of its owner changes (action decision.answer / decision.accept) has pickedUpAt null and undone false.
+# `archiveChanges`: the owner's archive changes of the record, whose date the Archive shows (else the record's own date).
+# Released releases fold to one line with the counts below.
+query Archive {
+  items(where: { OR: [{ status: { in: ["done", "dropped"] } }, { archived: { eq: true } }] }, sort: [{ updated: DESC }]) {
+    id
+    title
+    status
+    group
+    archived
+    updated
+    archiveChanges: changes(where: { action: { eq: "archive" } }) {
+      at
+      undone
+    }
+    release {
+      id
+    }
+  }
+  works(where: { OR: [{ state: { in: ["done", "dropped"] } }, { archived: { eq: true } }] }, sort: [{ updated: DESC }]) {
+    id
+    title
+    state
+    stage
+    archived
+    updated
+    archiveChanges: changes(where: { action: { eq: "archive" } }) {
+      at
+      undone
+    }
+    release: inRelease {
+      id
+    }
+  }
+  decisions(where: { OR: [{ status: { eq: "answered" } }, { archived: { eq: true } }] }, sort: [{ answeredAt: DESC }]) {
+    id
+    title
+    status
+    answer
+    answeredAt
+    archived
+    archiveChanges: changes(where: { action: { eq: "archive" } }) {
+      at
+      undone
+    }
+    changes(where: { kind: { eq: "owner" } }) {
+      ownerN
+      action
+      pickedUpAt
+      undone
+    }
+  }
+  bugs(where: { status: { in: ["fixed", "wontfix"] } }) {
+    id
+    title
+    status
+    severity
+    fixedIn
+  }
+  releases(where: { status: { eq: "released" } }, sort: [{ position: ASC }]) {
+    id
+    title
+    itemsConnection {
+      totalCount
+    }
+    doneItems: itemsConnection(where: { node: { status: { eq: "done" } } }) {
+      totalCount
+    }
+    workConnection {
+      totalCount
+    }
+    decisionsConnection {
+      totalCount
+    }
+  }
+}

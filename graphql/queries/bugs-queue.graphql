@@ -1,0 +1,29 @@
+# The queue: what the orchestrator starts next, lowest position first (bugs and items mixed).
+query Queue {
+  queues {
+    id
+    entriesConnection(sort: [{ edge: { position: ASC } }]) {
+      totalCount
+      edges {
+        properties {
+          position
+          at
+        }
+        node {
+          __typename
+          ... on Bug {
+            id
+            title
+            effectiveSeverity
+            status
+          }
+          ... on Item {
+            id
+            title
+            status
+          }
+        }
+      }
+    }
+  }
+}

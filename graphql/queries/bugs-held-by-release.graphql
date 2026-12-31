@@ -1,0 +1,15 @@
+# What holds each release: open bugs whose severity (the owner's if set, else the checkout's) is blocker or unknown.
+query HeldByRelease {
+  releases(sort: [{ position: ASC }]) {
+    id
+    title
+    status
+    heldBy(sort: [{ found: DESC }]) {
+      id
+      title
+      effectiveSeverity
+      severityPending
+      ownerReason
+    }
+  }
+}

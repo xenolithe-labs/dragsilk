@@ -1,0 +1,106 @@
+/* Dragsilk: design tokens. Light and dark from one small set of custom properties.
+   Use as is. Theme: follows the system; set data-theme="light" or "dark" on <html> to force one.
+   Rules the tokens carry:
+   - every text/background pair below is at least 4.5:1 (WCAG 2.2 AA); borders that carry meaning are at least 3:1
+   - status is never colour alone: each status colour is paired with a glyph shape and a word in the components
+   - one accent (blue) for the single primary action per screen and for the current place */
+
+:root {
+  /* surfaces */
+  --bg: #f6f5f1;          /* page */
+  --surface: #ffffff;     /* panels, rows */
+  --surface-2: #eeece6;   /* header rows, quiet fills, hover */
+  --surface-3: #e3e0d8;   /* pressed, track background */
+  --border: #d3cfc5;      /* hairlines */
+  --border-strong: #8d887c; /* controls, 3:1 on surface */
+
+  /* text */
+  --text: #1c1b19;
+  --text-2: #55524b;      /* secondary, 7:1 on surface */
+  --text-3: #6b675f;      /* tertiary and placeholders, 5:1 on surface */
+  --on-accent: #ffffff;
+
+  /* accent: the one primary action, the current place */
+  --accent: #2456a6;
+  --accent-bg: #e4ecf9;
+  --focus: #0b57d0;       /* focus ring, always 2px + 2px offset */
+
+  /* status hues (each used with a glyph and a word) */
+  --ok: #1d6a38;      --ok-bg: #e0f1e6;
+  --bad: #a02218;     --bad-bg: #fae5e2;
+  --warn: #7f5200;    --warn-bg: #faeecf;
+  --wait: #5f3f99;    --wait-bg: #ece6f7;   /* waiting on someone */
+  --mine: #8a3b00;    --mine-bg: #fbe9da;   /* "changed by you, not yet picked up" */
+
+  /* type */
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --fs-xs: 11.5px;  --lh-xs: 16px;   /* captions, keys */
+  --fs-s: 12.5px;   --lh-s: 18px;    /* secondary lines, chips */
+  --fs-m: 14px;     --lh-m: 20px;    /* body, rows */
+  --fs-l: 16px;     --lh-l: 24px;    /* section headings */
+  --fs-xl: 20px;    --lh-xl: 28px;   /* page and detail titles */
+  --fw-regular: 400; --fw-strong: 600;
+
+  /* space: 4 px base */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+  --row-h: 32px;          /* dense list row (bugs); 44px is the touch row at 480 px */
+  --row-h-touch: 44px;
+  --bar-h: 48px;          /* top bar */
+  --radius: 6px;
+  --radius-s: 4px;
+  --hit: 32px;            /* minimum control height on desktop; 44px at 480 px */
+  --hit-touch: 44px;
+  --pane-min: 464px;      /* smallest pane (W139) */
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #131418;
+  --surface: #1b1d22;
+  --surface-2: #24272e;
+  --surface-3: #2f333c;
+  --border: #363a44;
+  --border-strong: #7d8392;
+  --text: #ecebe6;
+  --text-2: #b0aea6;
+  --text-3: #9a988f;
+  --on-accent: #0c1220;
+  --accent: #8db6f2;
+  --accent-bg: #1c2b46;
+  --focus: #9cc2ff;
+  --ok: #72d093;   --ok-bg: #173022;
+  --bad: #ff948a;  --bad-bg: #3b1d1b;
+  --warn: #e8b650; --warn-bg: #352a0e;
+  --wait: #c6aef2; --wait-bg: #2a2240;
+  --mine: #f5a96b; --mine-bg: #3a2512;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131418;
+    --surface: #1b1d22;
+    --surface-2: #24272e;
+    --surface-3: #2f333c;
+    --border: #363a44;
+    --border-strong: #7d8392;
+    --text: #ecebe6;
+    --text-2: #b0aea6;
+    --text-3: #9a988f;
+    --on-accent: #0c1220;
+    --accent: #8db6f2;
+    --accent-bg: #1c2b46;
+    --focus: #9cc2ff;
+    --ok: #72d093;   --ok-bg: #173022;
+    --bad: #ff948a;  --bad-bg: #3b1d1b;
+    --warn: #e8b650; --warn-bg: #352a0e;
+    --wait: #c6aef2; --wait-bg: #2a2240;
+    --mine: #f5a96b; --mine-bg: #3a2512;
+    color-scheme: dark;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

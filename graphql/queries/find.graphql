@@ -1,0 +1,11 @@
+# Round 4 fix round G2. Jump to a record and the phone Find: variables {"q": "completion parses", "limit": 30}. Every status of a record
+# (archived ones are marked), and feature ids. The page may search what it holds first and ask this when the answer is short or empty.
+query FindRecords($q: String!, $limit: Int) {
+  findRecords(q: $q, limit: $limit) {
+    id
+    kind
+    title
+    status
+    archived
+  }
+}

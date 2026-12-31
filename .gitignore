@@ -1,0 +1,26 @@
+node_modules/
+# the user's own files live in the data home (DRAGSILK_HOME, default ~/.dragsilk), never in the code checkout; these keep an old layout out of git
+/data/
+/export/
+/seed/
+/dragsilk.config.json
+/outbox/
+/legacy/
+web/dist/
+data/evidence/files/
+data/snapshots/
+# test knowledge: the gzip archive of imported run files (rebuilds the observations; in `dragsilk backup`)
+data/runs/
+.DS_Store
+*.log
+data/cache/
+data/.lock/
+data/**/.*.tmp
+*.part
+.secrets/
+outbox/
+walkthrough/shots/round2/
+walkthrough/shots/phone/
+legacy/
+walkthrough/shots/walk5-fixes/
+.r5dev/

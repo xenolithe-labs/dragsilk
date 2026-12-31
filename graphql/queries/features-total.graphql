@@ -1,0 +1,6 @@
+# The Shell asks only whether a feature list exists (the Features tab is hidden until it does).
+query FeaturesTotal {
+  featureList {
+    total
+  }
+}

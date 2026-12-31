@@ -1,0 +1,7 @@
+[
+  {
+    "path": "src/migrate/",
+    "rule": "private",
+    "reason": "Migrations that moved one installation's data (round 3 to 5). They are not part of the framework and are removed before the first public version (audit 1.3); until then the private word list is allowed to find that installation's project names there."
+  }
+]

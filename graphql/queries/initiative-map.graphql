@@ -1,0 +1,5 @@
+# Round 4, slice 2 (O19 a). The registry's initiatives and the tracker initiative each is mapped to: confirmed (setInitiativeRepoSlug)
+# or suggested (same title). Features show their registry slug as text until it is mapped.
+query InitiativeMap {
+  initiativeMap { slug title status record recordTitle state }
+}

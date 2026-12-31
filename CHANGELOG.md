@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) except that anything may change before 1.0.
+
+## 0.1.0 (unreleased)
+
+First public version.
+
+### Added
+
+- The tracker: a local page and the `dragsilk` command over a graph database, with records for projects, releases, initiatives, items, work, decisions, bugs, evidence, research and comments.
+- The protocol for agents: claim, stage, check, note, evidence, ask, handback; an outbox that keeps writes while the server is away.
+- Git as a source: commits that carry `Work:` and `Bug:` trailers are linked to work items and bugs. A `commit-msg` hook (`pnpm project:init`, `scripts/hooks-install.ts`) checks the message.
+- One fixed format each for bugs, features and test runs, read from standard places in your repository.
+- A project profile per project (`projects/<id>/project.json`) with a JSON Schema.
+- A data home outside the code checkout for settings, secrets, export and evidence, and one database container per data home, so two installations on one machine stay apart. `pnpm db:adopt` adopts an older container.
+- `dragsilk mcp`: an MCP server with four tools (`search`, `context`, `read`, `write`).
+- Sessions and leases: a claim can be exclusive for a time (`dragsilk renew`).
+- `dragsilk prime`, `dragsilk find`, `dragsilk depends`, `dragsilk ready`: context before work, search, and what can start now.
+- Validity on links: `dragsilk stop-link` and `dragsilk links --as-of`.
+- Extracted facts (`dragsilk extracted`): facts your model took from a record's text, marked as not typed.
+- Checks that name the run that proves them (`dragsilk check --run`), and checks a stage owes (`owed_checks`).
+- Device access by pairing, off by default.
+- A sample project (`pnpm sample:load`).
+- `pnpm secrets:scan <folder>`: the secret net's rules, run over a folder.
+- Documentation: install, project profile, commits, settings, project files, protocol, command reference, health lists, agent brief, MCP, security, known issues.
+
+### Security
+
+- A foreign `Origin` is refused on every request; the page carries an owner cookie. **This does not stop a program on your computer that fetches the page.** That limit is not fixed ([security](docs/security.md#known-limits), L2).
+- Evidence of a type that can run script (HTML, SVG, JavaScript) is a download, not a page.
+- The secret net runs over bug files and names about forty token formats. Notes, comments, evidence and run reports are not scanned.
+
+### Not in 0.1.0
+
+- Project code (plug-ins) is not loaded.
+- Stages, bug severities and other word lists are not configurable.
+- No browser end-to-end tests.
+- No package manager install, no container image, no team features.
+- See [known issues](docs/known-issues.md).

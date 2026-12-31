@@ -1,0 +1,39 @@
+# One initiative: steps by release (in step order), its work with stage, the bugs its items COVER, the decisions ABOUT
+# its items, and its history (newest first). Variable: $id = "P-001".
+query Initiative($id: ID!) {
+  initiativeDetail(id: $id) {
+    initiative {
+      id
+      title
+      goal
+      status
+      position
+      counts { planned inProgress done dropped total k }
+      releases { release count }
+      workByState { state count }
+    }
+    steps {
+      release
+      items { id title status release initiative step workCount }
+    }
+    work { id title stage state waitingOn release item }
+    covers { id title severity status holds }
+    decisions { id title status }
+    history {
+      id
+      n
+      ownerN
+      at
+      action
+      summary
+      by
+      device
+      acknowledged
+      undone
+      isUndo
+      isMove
+      canUndo
+      moves { item fromRelease toRelease fromPosition toPosition fromInitiative toInitiative }
+    }
+  }
+}

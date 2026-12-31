@@ -1,0 +1,19 @@
+# Whose turn it is: the derived turn of every open decision, every work item typed waiting on the owner and every open bug with comments,
+# from one read (nothing is stored). The page reads it with the other documents: who has to act next and since when.
+query Turns {
+  turns {
+    asOf
+    replyHours
+    rows {
+      id
+      kind
+      who
+      cause
+      since
+      commentId
+      by
+      typedWaitingOn
+      answeredIds
+    }
+  }
+}

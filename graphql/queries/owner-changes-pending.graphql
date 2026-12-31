@@ -1,0 +1,50 @@
+# The owner's changes the orchestrator has not picked up (the count in the top bar, "changed by the owner, not yet picked up" on a record).
+# `changed` says which records each one touched; `undone` is false for all of them (an undone change is picked up by its undo).
+query PendingOwnerChanges {
+  ownerChanges {
+    id
+    n
+    ownerN
+    at
+    action
+    summary
+    from
+    to
+    by
+    device
+    undone
+    changed {
+      __typename
+      ... on Work {
+        id
+        title
+      }
+      ... on Item {
+        id
+        title
+      }
+      ... on Bug {
+        id
+        title
+      }
+      ... on Decision {
+        id
+        title
+      }
+      ... on Release {
+        id
+        releaseTitle: title
+      }
+      ... on Option {
+        id
+      }
+      ... on Evidence {
+        id
+        evidenceTitle: title
+      }
+      ... on Queue {
+        id
+      }
+    }
+  }
+}

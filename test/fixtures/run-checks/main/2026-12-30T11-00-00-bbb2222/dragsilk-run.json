@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "run_id": "2026-12-30T11-00-00-bbb2222",
+  "machine": "main",
+  "tool": "proof",
+  "level": "merge",
+  "mode": null,
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "dirty": false,
+  "started_at": "2026-12-30T11:00:00Z",
+  "finished_at": "2026-12-30T11:20:00Z",
+  "result": "failed",
+  "workers": 4,
+  "failed_stage": "unit-ts",
+  "tiers_asked": [
+    "unit-ts"
+  ],
+  "stages": [
+    {
+      "stage": "unit-ts",
+      "tier": "unit-ts",
+      "status": "failed",
+      "started_at": "2026-12-30T11:01:00Z",
+      "duration_ms": 61000,
+      "counts": {
+        "ran": 120,
+        "passed": 119,
+        "failed": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "held_failing": null
+      }
+    }
+  ],
+  "failures": [
+    {
+      "stage": "unit-ts",
+      "tier": "unit-ts",
+      "file": "src/a.test.ts",
+      "title": "adds",
+      "outcome": "failed",
+      "error_line": "expected 2, got 3",
+      "attempt": 1
+    }
+  ],
+  "attachments": []
+}

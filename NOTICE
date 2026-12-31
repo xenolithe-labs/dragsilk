@@ -1,0 +1,14 @@
+Dragsilk
+Copyright 2026 The Dragsilk authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software included in the server, the command line tool and the built page, with its licences, is listed in
+THIRD-PARTY-NOTICES.md.
+
+Neo4j Community Edition (GNU General Public License v3) is not part of this product and is not distributed with it. It
+runs as a separate database server that Dragsilk connects to over the Bolt network protocol; the user's Docker pulls the
+official image.
+
+"QR Code" is a registered trademark of DENSO WAVE INCORPORATED. The QR code generator in src/lib/qr.ts is original code
+written from ISO/IEC 18004 and is not affiliated with or endorsed by DENSO WAVE.
