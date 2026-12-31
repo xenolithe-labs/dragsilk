@@ -1,7 +1,8 @@
 // The part of the typed client that talks to the tracker (I-134). Hand written; the functions an agent calls are
 // generated into tracker.gen.ts and bound here by name. Only web-standard APIs (fetch, AbortSignal, crypto.randomUUID
-// when present): no node: imports, no process, no files, so the same code can later run in the sandbox of I-135 and
+// when present): no node: imports (only `graphql`, plain JavaScript, to parse the document of query()), no process, no files, so the same code can later run in the sandbox of I-135 and
 // behind the MCP server of I-116. The mutation document and the sorting of answers are track's own (src/cli/ops.ts).
+import { Kind, OperationTypeNode, parse } from 'graphql';
 import { classify, mutationDocument, type DoneOut } from '../cli/ops.ts';
 import { AGENT_MUTATIONS, AGENT_READS, DENIED_ARGS, type ReadEntry } from './agent-ops.ts';
 import { agentNameProblem } from '../lib/names.ts';
@@ -90,6 +91,24 @@ const REFUSALS = new Set(['BAD_INPUT', 'NOT_FOUND', 'REFUSED', 'TOO_LARGE', 'BAD
  * and the MCP tools use it, so a refusal comes before anything is sent; the server applies the same rule to every caller.
  */
 export { agentNameProblem };
+
+/**
+ * Why `document` may not be sent by `query()`, or null: it must parse, and every operation in it must be a query (a mutation or a
+ * subscription is refused, whatever precedes it in the text). Fragments may come before or after the query.
+ */
+export function queryOnlyProblem(document: unknown): string | null {
+  if (typeof document !== 'string') return 'query() takes the text of a GraphQL document';
+  let ast;
+  try {
+    ast = parse(document, { noLocation: true });
+  } catch (e) {
+    return `query() sends only a document that parses (${e instanceof Error ? e.message.split('\n')[0] : 'a syntax error'}). Nothing was sent.`;
+  }
+  const ops = ast.definitions.filter((d) => d.kind === Kind.OPERATION_DEFINITION);
+  if (ops.length === 0) return 'query() needs a query operation in the document. Nothing was sent.';
+  if (ops.some((d) => d.kind === Kind.OPERATION_DEFINITION && d.operation !== OperationTypeNode.QUERY)) return 'query() is for reads; a write is one of the named functions';
+  return null;
+}
 
 /** The root field of a one-field document: the first name after the first `{`. */
 export const rootField = (document: string): string => /\{\s*([A-Za-z_]\w*)/.exec(document)?.[1] ?? '';
@@ -187,9 +206,10 @@ export function bind(o: ClientOptions): Record<string, unknown> {
   // the reads do not depend on who calls: made once, shared by every client of this program
   const reads: Record<string, unknown> = {
     query: (document: string, variables?: Record<string, unknown>) => {
-      if (/^\s*(mutation|subscription)\b/.test(document.replace(/#[^\n]*/g, ''))) {
-        return Promise.reject(new TrackerRefused('BAD_INPUT', 'query() is for reads; a write is one of the named functions', applied));
-      }
+      // the document is parsed, never matched by text: a leading comma, a carriage return after a comment or a fragment before the
+      // operation each hid a mutation from a text check. Only a document of queries is sent.
+      const why = queryOnlyProblem(document);
+      if (why !== null) return Promise.reject(new TrackerRefused('BAD_INPUT', why, applied));
       return read(document, variables, null);
     },
   };

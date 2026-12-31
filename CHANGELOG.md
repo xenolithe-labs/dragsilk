@@ -14,6 +14,8 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 - What an agent puts in an id or a title is cut and stripped of control and escape characters before it is kept in the outbox's `command`, and the server prints a refused outbox line without them (the server's terminal output is guarded as the command line's is).
 - The docs of the MCP channel say that three denials (`editItem` `release`, `editDecision` `reopen`, `acknowledge` `all`) are the client's, that an agent's write has no undo by the owner (the `write` tool description said it did), and what `dragsilk mcp` does at start-up with `DRAGSILK_URL` (it checks the address once and stops when nothing answers). The typed client keeps at most 32 per-name clients.
 
+- The typed client's `query()` parses its document and refuses any operation that is not a query (and a document that does not parse), instead of matching the text: a leading comma, a carriage return after a comment or a leading fragment definition hid a mutation from the old check.
+
 ### Added
 
 - MCP: the lists of the command line as reads (`listWork`, `listQueue`, `listItems`, `listReleases`, `listInitiatives`, `listDecisions`, `listBugs`, `listFeatures`) and `doctor`, each one page of compact rows with `total` and `more`. The settings `mcp_list_default` and `mcp_list_max` set the size of a page. `listReady` is `dragsilk ready`.

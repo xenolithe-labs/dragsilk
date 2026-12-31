@@ -48,7 +48,8 @@ describe('the generated client is in step with its sources', () => {
     for (const f of ['src/client/runtime.ts', 'src/client/agent-ops.ts', 'src/client/tracker.gen.ts', 'src/cli/ops.ts']) {
       const src = readFileSync(join(ROOT, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
       expect(src, f).not.toMatch(/from 'node:|\bprocess\.|\brequire\(|\bBuffer\b/);
-      for (const m of src.matchAll(/from '([^']+)'/g)) expect(m[1], `${f} imports ${m[1]}`).toMatch(/^\.\.?\//);
+      // relative files only, and `graphql` (plain JavaScript with no Node API: query() parses its document with it)
+      for (const m of src.matchAll(/from '([^']+)'/g)) expect(m[1], `${f} imports ${m[1]}`).toMatch(/^(\.\.?\/|graphql$)/);
     }
   });
 });
@@ -118,6 +119,41 @@ describe('the runtime', () => {
     expect(t.as('name-0')).not.toBe(first); // the oldest was dropped (and is made again)
     expect(t.as('entry-agent')).toBe(t); // the entry's own client is never dropped
     expect(t.as('name-0').run).toBe(t.run); // a client made again shares the run
+  });
+
+  it('query() parses the document: a mutation or a subscription is refused however it is written, a document that does not parse is refused, a read goes through', async () => {
+    const s = stub([json(200, { data: { link: '#/work/x' } }), json(200, { data: { link: '#/work/y' } })]);
+    const t = tracker({ by: 'agent-7', run: 'guard', fetch: s.fetch });
+    const write = 'mutation { archive(id: "x") { ok } }';
+    const bypasses: [string, string][] = [
+      ['a plain mutation', write],
+      ['a leading comma', `, ${write}`],
+      ['a carriage return after a comment', `# a comment\r${write}`],
+      ['a leading fragment definition', `fragment F on Query { __typename }\n${write}`],
+      ['a fragment and a comment', `fragment F on Query { __typename } # c\r\n, ${write}`],
+      ['a named mutation', 'mutation Archive($id: ID!) { archive(id: $id) { ok } }'],
+      ['a query first, a mutation second', `query Q { link(id: "x") }\n${write}`],
+      ['a subscription', 'subscription { changed { n } }'],
+      ['a leading subscription with a comma', ', subscription { changed { n } }'],
+      ['an upper case keyword is no operation either', 'MUTATION { archive(id: "x") { ok } }'],
+    ];
+    for (const [what, doc] of bypasses) {
+      const e = await t.query(doc).then(() => null, (x: unknown) => x);
+      expect(e, what).toBeInstanceOf(TrackerRefused);
+      expect((e as TrackerRefused).code, what).toBe('BAD_INPUT');
+    }
+    expect(String(((await t.query(write).catch((x: unknown) => x)) as Error).message)).toBe('query() is for reads; a write is one of the named functions');
+    for (const [what, doc] of [['not a document', 'this is not graphql {'], ['an empty document', ''], ['only a fragment', 'fragment F on Query { __typename }']] as [string, string][]) {
+      const e = await t.query(doc).then(() => null, (x: unknown) => x);
+      expect(e, what).toBeInstanceOf(TrackerRefused);
+      expect(String((e as Error).message), what).toMatch(/Nothing was sent\.$/);
+    }
+    expect(s.sent).toHaveLength(0);
+    // a read goes through, also with a leading comma, a comment and a fragment, and the word "mutation" inside a string or a comment is only text
+    expect(await t.query('query { link(id: "mutation { x }") } # mutation')).toEqual({ link: '#/work/x' });
+    expect(s.sent).toHaveLength(1);
+    await t.query(', # c\r\nfragment F on Query { __typename }\nquery { ...F }');
+    expect(s.sent).toHaveLength(2);
   });
 
   it('runs where there is no AbortSignal and no crypto (a sandbox): with a run id it works, without one it says so', async () => {
