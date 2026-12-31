@@ -2,7 +2,7 @@
 // for a person goes to stderr. It finds the local tracker server as `dragsilk` does and calls it over HTTP only.
 import { randomUUID } from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { findServer } from '../cli/client.ts';
+import { findServer, WAIT_MS } from '../cli/client.ts';
 import { tracker } from '../client/tracker.gen.ts';
 import type { Tracker as Cli } from '../cli/tracker.ts';
 import type { TrackerConfig } from '../config.ts';
@@ -41,7 +41,7 @@ export async function runMcp(o: McpCommand): Promise<void> {
   const base = found.base;
   const run = `mcp-${randomUUID().slice(0, 8)}`;
   const cli = o.cli;
-  const client = tracker({ by: o.by, url: base, run, ...(o.project != null ? { project: o.project } : {}), ...(cli ? { beforeWrite: () => cli.waitingBehind(base) } : {}), ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.config.mcp_feed_max !== undefined ? { feedMax: o.config.mcp_feed_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session, o.by) } : {}) });
+  const client = tracker({ by: o.by, url: base, run, waitMs: WAIT_MS, ...(o.project != null ? { project: o.project } : {}), ...(cli ? { beforeWrite: () => cli.waitingBehind(base) } : {}), ...(o.config.mcp_list_default !== undefined ? { listDefault: o.config.mcp_list_default } : {}), ...(o.config.mcp_list_max !== undefined ? { listMax: o.config.mcp_list_max } : {}), ...(o.config.mcp_feed_max !== undefined ? { feedMax: o.config.mcp_feed_max } : {}), ...(o.session !== null ? { fetch: withSession(globalThis.fetch, base, o.session, o.by) } : {}) });
   // a write that finds nobody goes into the outbox of this data home, as `dragsilk` does; the session is the one the write would have had
   const queue = cli
     ? (call: Parameters<NonNullable<McpOptions['queue']>>[0], command: string, why: string | null) =>

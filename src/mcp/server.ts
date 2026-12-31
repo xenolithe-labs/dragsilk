@@ -142,7 +142,7 @@ export function createMcpServer(o: McpOptions): McpServer {
     try {
       // the tracker answers but earlier calls wait (the client says so without sending): this one goes behind them
       const q = await o.queue!(unsent, command, unsent.held === true ? null : e.message);
-      return ok(QUEUED(command, q.pending, q.behind));
+      return ok(QUEUED(command, q.pending, q.behind) + (e.timedOut ? ' The tracker may only have been slow: the write MAY already be recorded. The call keeps its key, so sending it from the outbox applies it once, never twice; read before you rely on it.' : ''));
     } catch (err) {
       return fail(`the tracker did not answer: ${e.message}. Nothing was recorded and nothing was kept for later (${err instanceof Error ? err.message : String(err)}).`);
     }

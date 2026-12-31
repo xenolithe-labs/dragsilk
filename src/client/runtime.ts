@@ -66,10 +66,13 @@ export interface UnsentCall {
 export class TrackerUnreachable extends Error {
   readonly applied: number;
   call?: UnsentCall;
-  constructor(message: string, applied: number, call?: UnsentCall) {
+  /** True: the call was sent and its time ran out (the tracker was slow), so it MAY have been applied; false: nothing answered at all. */
+  readonly timedOut: boolean;
+  constructor(message: string, applied: number, call?: UnsentCall, timedOut = false) {
     super(message);
     this.name = 'TrackerUnreachable';
     this.applied = applied;
+    this.timedOut = timedOut;
     if (call !== undefined) this.call = call;
   }
 }
@@ -149,7 +152,8 @@ export function bind(o: ClientOptions): Record<string, unknown> {
       });
       text = await res.text();
     } catch (e) {
-      throw new TrackerUnreachable(`the tracker at ${base} did not answer (${e instanceof Error ? e.message : String(e)})`, applied);
+      const timedOut = e instanceof Error && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      throw new TrackerUnreachable(`the tracker at ${base} did not answer${timedOut ? ` within ${wait} ms` : ''} (${e instanceof Error ? e.message : String(e)})`, applied, undefined, timedOut);
     }
     let body: unknown = null;
     try {

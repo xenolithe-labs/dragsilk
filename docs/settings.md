@@ -123,7 +123,7 @@ An environment variable wins over the settings file.
 | `DRAGSILK_PROJECT` | `dragsilk` | The project to use when nothing else names one. |
 | `DRAGSILK_BY` | `dragsilk`, `dragsilk mcp` | The name writes are recorded under when no work item names one. The name is 1 to 120 printable ASCII characters, and a name that starts with `owner` is refused. |
 | `DRAGSILK_SESSION` | `dragsilk`, `dragsilk mcp` | The agent session writes belong to; claims then take a lease. 1 to 128 letters, digits and `. _ : -`. |
-| `DRAGSILK_WAIT_MS` | `dragsilk` | How long `dragsilk` waits for the server before it saves a write to the outbox. 1000 to 600000, default 5000. Raise it on a busy computer. |
+| `DRAGSILK_WAIT_MS` | `dragsilk`, `dragsilk mcp` | How long `dragsilk` and `dragsilk mcp` wait for the server before it saves a write to the outbox. 1000 to 600000, default 5000. Raise it on a busy computer. |
 | `DRAGSILK_DATA` | server | The folder for the evidence files and run archive, instead of `<data home>/data`. |
 | `DRAGSILK_NEO4J_URI`, `DRAGSILK_NEO4J_AUTH_FILE` | server, scripts | The database address (`bolt://127.0.0.1:<port>`, this computer only) and its password file. Default: the ports and `.secrets/` of the data home. |
 | `DRAGSILK_DEVICES_FILE` | server | The paired devices file. Default `.secrets/devices.json`. |

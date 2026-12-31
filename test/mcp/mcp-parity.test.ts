@@ -22,6 +22,8 @@ import { Tracker as Cli } from '../../src/cli/tracker.ts';
 import { parseEnv } from '../../src/env.ts';
 import { loadConfig } from '../../src/config.ts';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { cleanup, lines, startTestServer, TEST_PORTS, track, TRACK, type TestServer } from '../helpers.ts';
 import { openGraph, reset, type Graph } from '../graph/helper.ts';
 import { importEverything } from '../graph/fixture.ts';
@@ -846,6 +848,91 @@ describe('the MCP server against a real tracker server: parity with the command 
       const w = await write(mcp, 'newWork', { id: 'from-queue', title: 'From the queue', summary: 'A work item made from a queued item.', from: 'I-002' });
       expect(w.isError, text(w)).toBeFalsy();
       expect((await read(mcp, 'listQueue')).json.rows.map((r: { id: string }) => r.id)).not.toContain('I-002');
+    });
+  });
+
+  describe('M4: a slow tracker', () => {
+    const timeout = ((): Promise<Response> => Promise.reject(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }))) as typeof fetch;
+
+    it('a write that times out is kept, and the answer says it MAY already be recorded and that the key makes sending it from the outbox safe', async () => {
+      const kept: string[] = [];
+      const c = await connect({ client: tracker({ by: 'agent-7', url: 'http://127.0.0.1:1', run: 'slow', fetch: timeout }), queue: async (_call, command) => { kept.push(command); return { pending: 1, behind: null }; } });
+      try {
+        const r = (await c.callTool({ name: 'write', arguments: { op: 'addNote', args: { id: 'slice8', section: 'log', text: 'slow' } } })) as Text;
+        expect(r.isError).toBeFalsy();
+        expect(text(r)).toMatch(/^QUEUED, not recorded yet: mcp addNote slice8\./);
+        expect(text(r)).toContain('the write MAY already be recorded');
+        expect(text(r)).toContain('applies it once, never twice');
+        expect(kept).toEqual(['mcp addNote slice8']);
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('a write in a program that times out ends the program with an error that says the write MAY have been applied, to read first, and that a repeat can make a second record', async () => {
+      const c = await connect({ client: tracker({ by: 'agent-7', url: 'http://127.0.0.1:1', run: 'slow2', fetch: timeout }), runner: programRunner({ mcp_execute_enabled: true }) });
+      try {
+        const r = (await c.callTool({ name: 'execute', arguments: { code: "await tracker.addItem({ title: 'x', release: '0.8.0', summary: 's' }); return 1;" } })) as Text;
+        expect(r.isError).toBe(true);
+        expect(text(r)).toContain('MAY have been applied');
+        expect(text(r)).toContain('read before you repeat it');
+        expect(text(r)).toContain('can create a second record');
+        // a read that times out says nothing about a write
+        const rd = (await c.callTool({ name: 'execute', arguments: { code: 'await tracker.listWork({}); return 1;' } })) as Text;
+        expect(text(rd)).not.toContain('MAY have been applied');
+      } finally {
+        await c.close();
+      }
+    });
+
+    it('the same clientKey sent twice is applied once (what the outbox replay relies on), and a new key is a new record', async () => {
+      const post = async (key: string): Promise<unknown> => {
+        const doc = mutationDocument('addNote', { id: 'slice8', section: 'log', text: 'keyed note' });
+        const res = await fetch(`${S.url}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dragsilk': '1' }, body: JSON.stringify({ query: doc, variables: { id: 'slice8', section: 'log', text: 'keyed note', caller: { by: 'agent-7', clientKey: key } } }) });
+        return res.json();
+      };
+      const key = `key-${Date.now()}`;
+      await post(key);
+      await post(key);
+      expect(await g.cypher(`MATCH (n:Note) WHERE n.text = 'keyed note' RETURN n.id AS id`)).toHaveLength(1);
+      await post(`${key}-2`);
+      expect(await g.cypher(`MATCH (n:Note) WHERE n.text = 'keyed note' RETURN n.id AS id`)).toHaveLength(2);
+    });
+
+    it('dragsilk mcp reads DRAGSILK_WAIT_MS as the command line does: a tracker slower than that is a timeout, not a long wait', async () => {
+      const home = S.home;
+      const slow = createServer((req, res) => {
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'x-dragsilk-home': homeIdOf(home), 'content-type': 'text/plain' });
+          res.end("The tracker's GraphQL API");
+          return;
+        }
+        req.resume();
+        setTimeout(() => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end('{"data":{}}');
+        }, 3000);
+      });
+      await new Promise<void>((r) => slow.listen(0, '127.0.0.1', r));
+      const url = `http://127.0.0.1:${(slow.address() as AddressInfo).port}`;
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [TRACK, 'mcp', '--agent', 'agent-wait'],
+        env: { PATH: process.env['PATH'] ?? '', DRAGSILK_URL: url, DRAGSILK_CONFIG: S.config, DRAGSILK_DATA: S.data, DRAGSILK_HOME: home, DRAGSILK_NO_GIT: '1', DRAGSILK_WAIT_MS: '1000' },
+        stderr: 'pipe',
+      });
+      const c = new Client({ name: 'test-agent-host', version: '1.0.0' });
+      await c.connect(transport);
+      try {
+        const t0 = Date.now();
+        const r = (await c.callTool({ name: 'read', arguments: { op: 'listWork', args: {} } })) as Text;
+        expect(Date.now() - t0).toBeLessThan(2900); // the default of 5000 would have waited for the answer
+        expect(text(r)).toMatch(/did not answer within 1000 ms/);
+      } finally {
+        await c.close();
+        slow.closeAllConnections();
+        await new Promise<void>((r) => slow.close(() => r()));
+      }
     });
   });
 

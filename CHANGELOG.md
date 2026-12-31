@@ -10,6 +10,7 @@ All notable changes, newest first. The format follows [Keep a Changelog](https:/
 
 ### Fixed
 
+- MCP: `dragsilk mcp` honours `DRAGSILK_WAIT_MS` as the command line does. When a write times out, the answer says it MAY already be recorded: over `write` the key makes sending it from the outbox safe (applied once); in a program the error says to read before repeating, and that a repeat can create a second record.
 - MCP: `feed` with `about` matches what `dragsilk wait --about` matches, including the owner's answer to a decision asked about that record (the matching code is shared with `wait`).
 - MCP `execute`: a program may make at most `sandbox_max_writes` writes (new setting, default 20); the next stops it with an error that names the setting, and the writes already made stay applied and are counted. `newWork` with `from` (it takes an entry out of the owner's queue) is not available inside a program.
 - MCP: every list read and `feed` take `offset` and answer `nextOffset`, so rows past a page can be reached (150 decisions, the newest owner changes). The order of each list is stable and documented.

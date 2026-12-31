@@ -72,7 +72,7 @@ function refusalOf(op: string): Error {
  * The sandbox's one seam, bound to `client`: a name of the agent table with an object of arguments runs that one
  * function; anything else is refused before anything is sent. `onWrite` counts this program's applied writes.
  */
-export function bridge(client: Tracker, onWrite: () => void, outage?: { message: string | null }, writes?: { max: number; made: number; message: string | null }): SandboxCall {
+export function bridge(client: Tracker, onWrite: () => void, outage?: { message: string | null; timedOut?: boolean }, writes?: { max: number; made: number; message: string | null }): SandboxCall {
   const fns = client as unknown as Record<string, (a: Record<string, unknown>) => Promise<unknown>>; // the generated functions, by name (bind() makes one per table entry)
   return async (op, args) => {
     if (Object.hasOwn(NOT_IN_PROGRAMS, op)) throw refused(`${op} is not offered to programs (${NOT_IN_PROGRAMS[op]}). Nothing was sent.`, 'REFUSED');
@@ -95,7 +95,10 @@ export function bridge(client: Tracker, onWrite: () => void, outage?: { message:
     try {
       answer = await fns[op]!((args ?? {}) as Record<string, unknown>);
     } catch (e) {
-      if (outage !== undefined && e instanceof TrackerUnreachable) outage.message = e.message;
+      if (outage !== undefined && e instanceof TrackerUnreachable) {
+        outage.message = e.message;
+        if (e.timedOut && Object.hasOwn(AGENT_MUTATIONS, op)) outage.timedOut = true;
+      }
       throw e;
     }
     if (Object.hasOwn(AGENT_MUTATIONS, op)) onWrite();
@@ -144,7 +147,7 @@ export function programRunner(s: RunnerSettings, deps: RunnerDeps = {}): Program
     if (busy) return { output: '', applied: 0, error: SANDBOX_BUSY };
     busy = true;
     let applied = 0;
-    const outage: { message: string | null } = { message: null };
+    const outage: { message: string | null; timedOut?: boolean } = { message: null };
     const writes = { max: limits.maxWrites, made: 0, message: null as string | null };
     try {
       const r = await run(programSource(code), { call: bridge(client, () => void applied++, outage, writes), limits });
@@ -152,7 +155,7 @@ export function programRunner(s: RunnerSettings, deps: RunnerDeps = {}): Program
       // a program that went past the write limit is stopped, even if it caught the refusal; what it applied stays applied and is counted
       if (writes.message !== null) return { ...answer, error: `${writes.message.replace(/ The program was stopped; the \d+ write\(s\) it made stay applied\./, '')} The program was stopped: ${applied} write(s) were applied before it and stay applied; read to see what was recorded.` };
       // a program fails as a whole when the tracker did not answer, even if it caught the error: nothing of it is kept for later (I-154)
-      if (outage.message !== null) return { ...answer, error: `the tracker did not answer (${outage.message}). The program stopped as a whole: ${applied} write(s) were applied before it, and nothing was kept for later (the writes of a program are not queued). Read to see what was recorded, then run what is missing again.` };
+      if (outage.message !== null) return { ...answer, error: `the tracker did not answer (${outage.message}). The program stopped as a whole: ${applied} write(s) were applied before it, and nothing was kept for later (the writes of a program are not queued). Read to see what was recorded, then run what is missing again.${outage.timedOut === true ? ' The last write timed out: the tracker may only have been slow, so it MAY have been applied and may still be: read before you repeat it. A repeated call gets a new key, so repeating addItem, newWork, newInitiative or ask can create a second record.' : ''}` };
       return answer;
     } catch (e) {
       log(`execute: the sandbox could not start: ${e instanceof Error ? e.message : String(e)}`);
